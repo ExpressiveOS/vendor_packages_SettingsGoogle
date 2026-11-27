@@ -59,11 +59,17 @@ class SoftwareUpdateScreen :
         SettingsThemeHelper.isExpressiveTheme(context)
 
     override fun getSummary(context: Context): CharSequence =
-        if (SystemUpdatePreferenceController.isSystemUpdatable(context)) {
-            context.getString(R.string.software_update_can_be_updated_header)
-        } else {
-            val deviceName = SystemProperties.get(KEY_MARKET_NAME_PROP, Build.MODEL)
-            context.getString(R.string.software_update_up_to_date_header, deviceName)
+        when (val status = SystemUpdatePreferenceController.getSystemUpdateStatus(context)) {
+            android.os.SystemUpdateManager.STATUS_IDLE -> {
+                val deviceName = SystemProperties.get(KEY_MARKET_NAME_PROP, Build.MODEL)
+                context.getString(R.string.software_update_up_to_date_header, deviceName)
+            }
+            else ->
+                if (SystemUpdatePreferenceController.isPendingUpdateStatus(status)) {
+                    context.getString(R.string.software_update_can_be_updated_header)
+                } else {
+                    SystemUpdatePreferenceController.getCheckUpdatesSummary(context)
+                }
         }
 
     override fun getPreferenceHierarchy(

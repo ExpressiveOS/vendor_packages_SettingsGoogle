@@ -31,9 +31,11 @@
     <string name="software_update_entry_title">Software updates</string>
     <string name="software_update_banner_checking">Checking for updates…</string>
     <string name="software_update_banner_up_to_date">Your device is up to date</string>
+    <string name="software_update_banner_check_updates">Check for ExpressiveOS updates</string>
     <string name="software_update_banner_update_available">Updates available</string>
-    <string name="software_update_can_be_updated_header">Make your Pixel even better</string>
+    <string name="software_update_can_be_updated_header">Make your device even better</string>
     <string name="software_update_up_to_date_header">Your %1$s is up to date</string>
+    <string name="software_update_check_for_updates_summary">ExpressiveOS %1$s · Check for updates</string>
     <string name="software_update_up_to_specific_date_summary">Updated to %1$s</string>
     <string name="software_update_pending_update_summary">Pending update</string>
     <string name="play_application_update_entry_title">App updates</string>
@@ -58,7 +60,7 @@
     <string name="simple_mode_off_summary">Off / Simplify screen layout and make text easier to read</string>
     <string name="simple_mode_on_summary">On / Simplify screen layout and make text easier to read</string>
     <string name="simple_mode_summary">Improve text legibility, and simplify screen layout and navigation</string>
-    <string name="simple_mode_suw_description">For a cleaner design and simple onboarding, Pixel can automatically download essential apps and widgets, optimize screen layout, adjust font, and more</string>
+    <string name="simple_mode_suw_description">For a cleaner design and simple onboarding, your device can automatically download essential apps and widgets, optimize screen layout, adjust font, and more</string>
     <string name="simple_mode_suw_done_button">Done</string>
     <string name="simple_mode_switch_title">Use Simple View</string>
     <string name="simple_mode_title">Simple View</string>

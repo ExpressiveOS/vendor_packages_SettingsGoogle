@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.flowOn
 
 const val STATUS_UP_TO_DATE = 0
 const val STATUS_PENDING_UPDATE = 1
+const val STATUS_UNKNOWN_CHECK = 2
 
 object SoftwareUpdatePageProvider : SettingsPageProvider {
     override val name = "SoftwareUpdate"
@@ -69,19 +70,22 @@ object SoftwareUpdatePageProvider : SettingsPageProvider {
         val flow = remember {
             flow { emit(getSystemUpdateStatus(context)) }.flowOn(Dispatchers.Default)
         }
-        return flow.collectAsStateWithLifecycle(initialValue = STATUS_UP_TO_DATE)
+        return flow.collectAsStateWithLifecycle(initialValue = STATUS_UNKNOWN_CHECK)
     }
 
     private suspend fun getSystemUpdateStatus(context: Context): Int {
         val bundle = context.getSystemUpdateInfo()
-        val status = bundle?.getInt(SystemUpdateManager.KEY_STATUS)
+        val status =
+            bundle?.getInt(SystemUpdateManager.KEY_STATUS, SystemUpdateManager.STATUS_UNKNOWN)
+                ?: SystemUpdateManager.STATUS_UNKNOWN
         Log.d(name, "status $status")
         return when (status) {
             SystemUpdateManager.STATUS_WAITING_DOWNLOAD,
             SystemUpdateManager.STATUS_IN_PROGRESS,
             SystemUpdateManager.STATUS_WAITING_INSTALL,
             SystemUpdateManager.STATUS_WAITING_REBOOT -> STATUS_PENDING_UPDATE
-            else -> STATUS_UP_TO_DATE
+            SystemUpdateManager.STATUS_IDLE -> STATUS_UP_TO_DATE
+            else -> STATUS_UNKNOWN_CHECK
         }
     }
 }
@@ -91,10 +95,10 @@ private const val KEY_MARKET_NAME_PROP = "ro.product.marketname"
 @Composable
 fun getUpdateHeader(status: Int): String {
     val modelName = SystemProperties.get(KEY_MARKET_NAME_PROP, Build.MODEL)
-    return if (status == 0) {
-        stringResource(R.string.software_update_up_to_date_header, modelName)
-    } else {
-        stringResource(R.string.software_update_can_be_updated_header)
+    return when (status) {
+        STATUS_UP_TO_DATE -> stringResource(R.string.software_update_up_to_date_header, modelName)
+        STATUS_PENDING_UPDATE -> stringResource(R.string.software_update_can_be_updated_header)
+        else -> stringResource(R.string.software_update_banner_check_updates)
     }
 }
 

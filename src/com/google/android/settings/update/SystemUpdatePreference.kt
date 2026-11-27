@@ -29,20 +29,28 @@ fun SystemUpdatePreference(status: Int) {
 
 private fun onSystemUpdateClick(context: Context) {
     ClientInitiatedActionRepository(context).onSystemUpdate()
-    val intent = SystemUpdateRepository(context).getSystemUpdateIntent()
+    val intent =
+        SystemUpdatePreferenceController.resolveExpressiveUpdaterIntent(context)
+            ?: SystemUpdateRepository(context).getSystemUpdateIntent()
     if (intent != null) {
         context.startActivity(intent)
     }
 }
 
-private fun updateInfo(context: Context, status: Int): String {
-    if (status == STATUS_UP_TO_DATE) {
-        val securityPatch = DeviceInfoUtils.getSecurityPatch()
-        return if (securityPatch != null) {
-            context.getString(R.string.software_update_up_to_specific_date_summary, securityPatch)
-        } else {
-            ""
+private fun updateInfo(context: Context, status: Int): String =
+    when (status) {
+        STATUS_UP_TO_DATE -> {
+            val securityPatch = DeviceInfoUtils.getSecurityPatch()
+            if (securityPatch != null) {
+                context.getString(
+                    R.string.software_update_up_to_specific_date_summary,
+                    securityPatch,
+                )
+            } else {
+                SystemUpdatePreferenceController.getCheckUpdatesSummary(context)
+            }
         }
+        STATUS_PENDING_UPDATE ->
+            context.getString(R.string.software_update_pending_update_summary)
+        else -> SystemUpdatePreferenceController.getCheckUpdatesSummary(context)
     }
-    return context.getString(R.string.software_update_pending_update_summary)
-}

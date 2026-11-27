@@ -22,10 +22,16 @@ class SoftwareUpdateController2(context: Context, preferenceKey: String) :
         }
 
     override fun getSummary(): CharSequence =
-        if (SystemUpdatePreferenceController.isSystemUpdatable(mContext)) {
-            mContext.getString(R.string.software_update_can_be_updated_header)
-        } else {
-            val deviceName = SystemProperties.get(KEY_MARKET_NAME_PROP, Build.MODEL)
-            mContext.getString(R.string.software_update_up_to_date_header, deviceName)
+        when (val status = SystemUpdatePreferenceController.getSystemUpdateStatus(mContext)) {
+            android.os.SystemUpdateManager.STATUS_IDLE -> {
+                val deviceName = SystemProperties.get(KEY_MARKET_NAME_PROP, Build.MODEL)
+                mContext.getString(R.string.software_update_up_to_date_header, deviceName)
+            }
+            else ->
+                if (SystemUpdatePreferenceController.isPendingUpdateStatus(status)) {
+                    mContext.getString(R.string.software_update_can_be_updated_header)
+                } else {
+                    SystemUpdatePreferenceController.getCheckUpdatesSummary(mContext)
+                }
         }
 }
