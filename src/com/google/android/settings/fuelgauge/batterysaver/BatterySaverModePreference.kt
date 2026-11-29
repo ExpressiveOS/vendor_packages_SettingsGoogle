@@ -19,9 +19,6 @@ import com.android.settingslib.preference.PreferenceBinding
 import com.android.settingslib.preference.forEachRecursively
 import com.android.settingslib.widget.SelectorWithWidgetPreference
 import com.google.android.settings.R
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 sealed class BatterySaverModePreference(protected val dataStore: BatterySaverModeDataStore) :
     BooleanValuePreference,
@@ -152,7 +149,7 @@ class ExtremeBatterySaverPreference(dataStore: BatterySaverModeDataStore) :
         if (isChecked == dataStore.getBoolean(KEY)) {
             return
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        BatterySaverModePreferenceController.executeModeUpdate {
             Log.i(TAG, "Update $KEY to $isChecked")
             dataStore.setBoolean(KEY, isChecked)
         }

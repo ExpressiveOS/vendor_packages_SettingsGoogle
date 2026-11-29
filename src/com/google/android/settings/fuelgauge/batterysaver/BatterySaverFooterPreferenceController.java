@@ -1,7 +1,10 @@
 package com.google.android.settings.fuelgauge.batterysaver;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.View;
 
 import androidx.preference.PreferenceScreen;
@@ -13,6 +16,7 @@ import com.android.settingslib.widget.FooterPreference;
 import com.google.android.settings.R;
 
 public class BatterySaverFooterPreferenceController extends BasePreferenceController {
+    private static final String TAG = "BatterySaverFooterPreferenceController";
     private FooterPreference mPreference;
 
     public BatterySaverFooterPreferenceController(Context context, String preferenceKey) {
@@ -47,10 +51,19 @@ public class BatterySaverFooterPreferenceController extends BasePreferenceContro
     }
 
     private void onHelpLinkClicked(View view) {
-        mContext.startActivity(
+        Intent helpIntent =
                 HelpUtils.getHelpIntent(
                         mContext,
                         mContext.getString(R.string.help_url_battery_saver_settings),
-                        ""));
+                        "");
+        if (helpIntent == null) {
+            Log.w(TAG, "Unable to resolve battery saver help intent");
+            return;
+        }
+        try {
+            mContext.startActivity(helpIntent);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "Unable to open battery saver help link", e);
+        }
     }
 }

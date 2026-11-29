@@ -3,6 +3,7 @@ package com.google.android.settings.localepicker;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.ViewTreeObserver;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -16,6 +17,7 @@ import com.google.android.setupdesign.items.RecyclerItemAdapter;
 import com.google.android.setupdesign.util.ThemeHelper;
 
 public class SetupRegionAndNumberingSystemActivity extends Activity {
+    private static final String TAG = "SetupRegionAndNumberingSystemActivity";
     private static final int REQUEST_LOCALE_PICKER = 0;
 
     private RecyclerItemAdapter mAdapter;
@@ -34,7 +36,7 @@ public class SetupRegionAndNumberingSystemActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (mRecyclerView != null) {
+        if (mRecyclerView != null && mFocusChangeListener != null) {
             mRecyclerView
                     .getViewTreeObserver()
                     .addOnGlobalFocusChangeListener(mFocusChangeListener);
@@ -44,7 +46,7 @@ public class SetupRegionAndNumberingSystemActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (mRecyclerView != null) {
+        if (mRecyclerView != null && mFocusChangeListener != null) {
             mRecyclerView
                     .getViewTreeObserver()
                     .removeOnGlobalFocusChangeListener(mFocusChangeListener);
@@ -71,12 +73,32 @@ public class SetupRegionAndNumberingSystemActivity extends Activity {
     }
 
     private void setupContent() {
-        String headerText;
-        Bundle extras = getIntent().getExtras();
-        mLocaleInfo = (LocaleStore.LocaleInfo) extras.getSerializable("extra_target_locale");
+        Intent launchIntent = getIntent();
+        Bundle extras = launchIntent != null ? launchIntent.getExtras() : null;
+        if (extras == null) {
+            Log.w(TAG, "Missing intent extras; finishing");
+            finish();
+            return;
+        }
+        Object targetLocaleExtra = extras.getSerializable("extra_target_locale");
+        mLocaleInfo =
+                targetLocaleExtra instanceof LocaleStore.LocaleInfo
+                        ? (LocaleStore.LocaleInfo) targetLocaleExtra
+                        : null;
+        if (mLocaleInfo == null) {
+            Log.w(TAG, "Missing extra_target_locale; finishing");
+            finish();
+            return;
+        }
         mIsNumberingMode = extras.getBoolean("extra_is_numbering_system");
         GlifRecyclerLayout layout =
                 findViewById(R.id.setup_wizard_region_and_numbering_system_picker_layout);
+        if (layout == null) {
+            Log.w(TAG, "Missing region picker layout; finishing");
+            finish();
+            return;
+        }
+        String headerText;
         if (mIsNumberingMode) {
             headerText = mLocaleInfo.getFullNameNative();
         } else {
@@ -135,11 +157,12 @@ public class SetupRegionAndNumberingSystemActivity extends Activity {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_LOCALE_PICKER && resultCode == RESULT_OK) {
             if (data != null) {
-                LocaleStore.LocaleInfo localeInfo =
-                        (LocaleStore.LocaleInfo) data.getSerializableExtra("localeInfo");
-                Intent intent = new Intent();
-                intent.putExtra("localeInfo", localeInfo);
-                setResult(RESULT_OK, intent);
+                Object extra = data.getSerializableExtra("localeInfo");
+                if (extra instanceof LocaleStore.LocaleInfo localeInfo) {
+                    Intent intent = new Intent();
+                    intent.putExtra("localeInfo", localeInfo);
+                    setResult(RESULT_OK, intent);
+                }
             }
             finish();
         }

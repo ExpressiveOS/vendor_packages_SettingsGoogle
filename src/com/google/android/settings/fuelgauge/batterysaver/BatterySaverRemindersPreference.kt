@@ -5,7 +5,6 @@ import android.provider.Settings
 import com.android.settingslib.datastore.KeyValueStore
 import com.android.settingslib.datastore.Permissions
 import com.android.settingslib.datastore.SettingsGlobalStore
-import com.android.settingslib.datastore.SettingsSystemStore
 import com.android.settingslib.metadata.ReadWritePermit
 import com.android.settingslib.metadata.SensitivityLevel
 import com.android.settingslib.metadata.SwitchPreference
@@ -28,10 +27,10 @@ class BatterySaverRemindersPreference :
     override fun tags(context: Context): Array<String> = arrayOf("battery_saver_reminders")
 
     override fun getReadPermissions(context: Context): Permissions =
-        SettingsSystemStore.getReadPermissions()
+        SettingsGlobalStore.getReadPermissions()
 
     override fun getWritePermissions(context: Context): Permissions =
-        SettingsSystemStore.getWritePermissions()
+        SettingsGlobalStore.getWritePermissions()
 
     override fun getReadPermit(context: Context, callingPid: Int, callingUid: Int): Int =
         ReadWritePermit.ALLOW

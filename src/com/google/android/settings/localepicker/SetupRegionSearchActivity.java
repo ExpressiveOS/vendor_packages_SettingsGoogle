@@ -43,6 +43,7 @@ import java.util.regex.Pattern;
 public class SetupRegionSearchActivity extends Activity implements TextWatcher {
     private static final String TAG = "SetupRegionSearchActivity";
     private static final int REQUEST_LOCALE_PICKER = 0;
+    private static final Pattern PARENTHETICAL_PATTERN = Pattern.compile("^.*?\\((.*)");
 
     private RecyclerItemAdapter mAdapter;
     private AppCompatImageView mBackIcon;
@@ -74,7 +75,7 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
     @Override
     protected void onResume() {
         super.onResume();
-        if (mRecyclerView != null) {
+        if (mRecyclerView != null && mFocusChangeListener != null) {
             mRecyclerView
                     .getViewTreeObserver()
                     .addOnGlobalFocusChangeListener(mFocusChangeListener);
@@ -84,7 +85,7 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
     @Override
     protected void onPause() {
         super.onPause();
-        if (mRecyclerView != null) {
+        if (mRecyclerView != null && mFocusChangeListener != null) {
             mRecyclerView
                     .getViewTreeObserver()
                     .removeOnGlobalFocusChangeListener(mFocusChangeListener);
@@ -111,13 +112,36 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
     }
 
     private void setupContent() {
-        Bundle extras = getIntent().getExtras();
-        mLocaleInfo = (LocaleStore.LocaleInfo) extras.getSerializable("extra_target_locale");
+        Intent launchIntent = getIntent();
+        Bundle extras = launchIntent != null ? launchIntent.getExtras() : null;
+        if (extras == null) {
+            Log.w(TAG, "Missing intent extras; finishing");
+            finish();
+            return;
+        }
+        Object targetLocaleExtra = extras.getSerializable("extra_target_locale");
+        mLocaleInfo =
+                targetLocaleExtra instanceof LocaleStore.LocaleInfo
+                        ? (LocaleStore.LocaleInfo) targetLocaleExtra
+                        : null;
+        if (mLocaleInfo == null) {
+            Log.w(TAG, "Missing extra_target_locale; finishing");
+            finish();
+            return;
+        }
         mIsNumberingMode = extras.getBoolean("extra_is_numbering_system");
         boolean isSuwUseModalDialogEnabled =
                 PartnerConfigHelper.isSuwUseModalDialogEnabled(getApplicationContext());
         GlifRecyclerLayout layout = findViewById(R.id.setup_wizard_region_search_layout);
-        layout.getMixin(HeaderMixin.class).getTextView().setVisibility(View.GONE);
+        if (layout == null) {
+            Log.w(TAG, "Missing setup_wizard_region_search_layout; finishing");
+            finish();
+            return;
+        }
+        HeaderMixin headerMixin = layout.getMixin(HeaderMixin.class);
+        if (headerMixin != null && headerMixin.getTextView() != null) {
+            headerMixin.getTextView().setVisibility(View.GONE);
+        }
         if (layout.getMixin(FloatingBackButtonMixin.class) != null) {
             layout.getMixin(FloatingBackButtonMixin.class).setVisibility(View.GONE);
         }
@@ -145,16 +169,19 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
                         contentArea.setPadding(0, 0, 0, 0);
                     }
                 }
-                View firstChild = statusLayout.getChildAt(0);
-                FrameLayout.LayoutParams layoutParams =
-                        (FrameLayout.LayoutParams) firstChild.getLayoutParams();
+                View firstChild = childCount > 0 ? statusLayout.getChildAt(0) : null;
                 View searchBar = searchBarLayout.findViewById(R.id.suw_locale_picker_search_bar);
-                searchBar.post(
-                        () -> {
-                            layoutParams.topMargin =
-                                    searchBar.getBottom() + (searchBar.getHeight() / 4);
-                            firstChild.setLayoutParams(layoutParams);
-                        });
+                if (firstChild != null
+                        && firstChild.getLayoutParams()
+                                instanceof FrameLayout.LayoutParams layoutParams
+                        && searchBar != null) {
+                    searchBar.post(
+                            () -> {
+                                layoutParams.topMargin =
+                                        searchBar.getBottom() + (searchBar.getHeight() / 4);
+                                firstChild.setLayoutParams(layoutParams);
+                            });
+                }
                 if (isSuwUseModalDialogEnabled) {
                     searchBarLayout.setPadding(
                             searchBarLayout.getPaddingLeft(),
@@ -184,26 +211,34 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
                     children[i + 1] = statusLayout.getChildAt(i);
                 }
                 statusLayout.removeAllViews();
-                View contentArea =
-                        children[2].findViewById(
-                                com.google.android.setupdesign.R.id.sud_landscape_content_area);
-                if (contentArea != null) {
-                    contentArea.setPadding(
-                            contentArea.getPaddingStart(),
-                            0,
-                            contentArea.getPaddingEnd(),
-                            contentArea.getPaddingBottom());
+                if (children.length > 2 && children[2] != null) {
+                    final View targetChild = children[2];
+                    View contentArea =
+                            targetChild.findViewById(
+                                    com.google.android.setupdesign.R.id.sud_landscape_content_area);
+                    if (contentArea != null) {
+                        contentArea.setPadding(
+                                contentArea.getPaddingStart(),
+                                0,
+                                contentArea.getPaddingEnd(),
+                                contentArea.getPaddingBottom());
+                    }
+                    View searchBar =
+                            searchBarLayout.findViewById(R.id.suw_locale_picker_search_bar);
+                    if (targetChild.getLayoutParams()
+                                    instanceof LinearLayout.LayoutParams layoutParams
+                            && searchBar != null) {
+                        searchBar.post(
+                                () -> {
+                                    layoutParams.bottomMargin = (searchBar.getHeight() * 3) / 2;
+                                    targetChild.setLayoutParams(layoutParams);
+                                });
+                    }
                 }
-                LinearLayout.LayoutParams layoutParams =
-                        (LinearLayout.LayoutParams) children[2].getLayoutParams();
-                View searchBar = searchBarLayout.findViewById(R.id.suw_locale_picker_search_bar);
-                searchBar.post(
-                        () -> {
-                            layoutParams.bottomMargin = (searchBar.getHeight() * 3) / 2;
-                            children[2].setLayoutParams(layoutParams);
-                        });
                 for (int i = 0; i < children.length; i++) {
-                    statusLayout.addView(children[i], i);
+                    if (children[i] != null) {
+                        statusLayout.addView(children[i], i);
+                    }
                 }
                 ScrollView scrollView =
                         findViewById(com.google.android.setupdesign.R.id.sud_header_scroll_view);
@@ -339,9 +374,10 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
             if (valueText.startsWith(prefixString)) {
                 return true;
             }
-            Matcher matcher = Pattern.compile("^.*?\\((.*)").matcher(valueText);
+            Matcher matcher = PARENTHETICAL_PATTERN.matcher(valueText);
             if (matcher.find()) {
-                return matcher.group(1).startsWith(prefixString);
+                String group = matcher.group(1);
+                return group != null && group.startsWith(prefixString);
             }
             return false;
         }
@@ -366,11 +402,12 @@ public class SetupRegionSearchActivity extends Activity implements TextWatcher {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_LOCALE_PICKER && resultCode == RESULT_OK) {
             if (data != null) {
-                LocaleStore.LocaleInfo localeInfo =
-                        (LocaleStore.LocaleInfo) data.getSerializableExtra("localeInfo");
-                Intent intent = new Intent();
-                intent.putExtra("localeInfo", localeInfo);
-                setResult(Activity.RESULT_OK, intent);
+                Object extra = data.getSerializableExtra("localeInfo");
+                if (extra instanceof LocaleStore.LocaleInfo localeInfo) {
+                    Intent intent = new Intent();
+                    intent.putExtra("localeInfo", localeInfo);
+                    setResult(Activity.RESULT_OK, intent);
+                }
             }
             finish();
         }

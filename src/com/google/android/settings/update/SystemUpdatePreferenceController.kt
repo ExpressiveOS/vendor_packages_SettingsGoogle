@@ -1,5 +1,6 @@
 package com.google.android.settings.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -45,8 +46,16 @@ class SystemUpdatePreferenceController(context: Context, preferenceKey: String) 
             return false
         }
         val intent = resolveExpressiveUpdaterIntent(mContext) ?: return false
-        mContext.startActivity(intent)
-        return true
+        return try {
+            mContext.startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Unable to launch system update activity", e)
+            false
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to launch system update activity", e)
+            false
+        }
     }
 
     private fun updateUi(preferenceScreen: PreferenceScreen?) {

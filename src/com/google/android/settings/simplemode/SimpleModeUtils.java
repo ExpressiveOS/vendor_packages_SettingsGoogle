@@ -22,6 +22,7 @@ import android.os.UserHandle;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.IWindowManager;
 import android.view.WindowManagerGlobal;
 import android.view.WindowManagerPolicyConstants;
 import android.window.ConfigurationChangeSetting;
@@ -44,9 +45,13 @@ import io.reactivex.Single;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public abstract class SimpleModeUtils {
     private static final String TAG = "SimpleModeUtils";
@@ -62,7 +67,9 @@ public abstract class SimpleModeUtils {
     private static final String GRID_CONTROL_METADATA = "com.android.launcher3.grid.control";
     private static final String DEFAULT_GRID_CONTROL_AUTHORITY =
             "com.google.android.apps.nexuslauncher.grid_control";
-    private static final Executor sExecutor = Executors.newSingleThreadExecutor();
+    private static final Executor sExecutor = createExecutor();
+    private static final Object sDataStoreLock = new Object();
+    private static final Map<String, RxDataStore<Preferences>> sDataStores = new HashMap<>();
     private static final ImmutableList<String> ONE_GRID_OPTION =
             ImmutableList.of("small", "medium", "large", "xl");
     protected static final Preferences.Key<Integer> KEY_USER_DISPLAY_SIZE =
@@ -87,6 +94,44 @@ public abstract class SimpleModeUtils {
     private static final long ONE_HOUR = Duration.ofHours(1).getSeconds();
     private static final long ONE_DAY = Duration.ofDays(1).getSeconds();
     private static final long ONE_WEEK = Duration.ofDays(7).getSeconds();
+
+    private static Executor createExecutor() {
+        ThreadPoolExecutor executor =
+                new ThreadPoolExecutor(
+                        /* corePoolSize= */ 1,
+                        /* maximumPoolSize= */ 1,
+                        /* keepAliveTime= */ 30L,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(),
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "SimpleModeUtils");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    protected static RxDataStore<Preferences> getDataStore(Context context, String name) {
+        synchronized (sDataStoreLock) {
+            RxDataStore<Preferences> store = sDataStores.get(name);
+            if (store == null) {
+                store =
+                        new RxPreferenceDataStoreBuilder(context.getApplicationContext(), name)
+                                .build();
+                sDataStores.put(name, store);
+            }
+            return store;
+        }
+    }
+
+    protected static RxDataStore<Preferences> getFeatureToggleDataStore(Context context) {
+        return getDataStore(context, DATA_STORE_FEATURE_TOGGLE);
+    }
+
+    protected static RxDataStore<Preferences> getBackupRestoreDataStore(Context context) {
+        return getDataStore(context, DATA_STORE_BACKUP_RESTORE);
+    }
 
     private static int getSimpleViewDisplaySizeIndex() {
         return 2;
@@ -113,16 +158,33 @@ public abstract class SimpleModeUtils {
                 .contains("desktop");
     }
 
-    private static int getNavigationModeConfig(Context context) {
+    protected static int getNavigationModeConfig(Context context) {
         return context.getResources()
                 .getInteger(com.android.internal.R.integer.config_navBarInteractionMode);
     }
 
-    private static String getNavigationMode(Context context) {
+    protected static String getNavigationMode(Context context) {
         if (getNavigationModeConfig(context) == WindowManagerPolicyConstants.NAV_BAR_MODE_3BUTTON) {
             return WindowManagerPolicyConstants.NAV_BAR_MODE_3BUTTON_OVERLAY;
         }
         return WindowManagerPolicyConstants.NAV_BAR_MODE_GESTURAL_OVERLAY;
+    }
+
+    protected static float getDefaultFontSize(Context context) {
+        String[] fontSizeArray =
+                context.getResources()
+                        .getStringArray(com.android.settingslib.R.array.entryvalues_font_size);
+        return fontSizeArray.length > 1 ? Float.parseFloat(fontSizeArray[1]) : 1.0f;
+    }
+
+    protected static int getDefaultTouchTime(Context context) {
+        String[] touchTimeArray =
+                context.getResources().getStringArray(R.array.long_press_timeout_selector_values);
+        return touchTimeArray.length > 0 ? Integer.parseInt(touchTimeArray[0]) : 400;
+    }
+
+    protected static int getDefaultDisplaySizeIndex(Context context) {
+        return new DisplayDensityUtils(context).getCurrentIndex();
     }
 
     private static String getGridControlAuthority(ActivityInfo activityInfo) {
@@ -195,7 +257,7 @@ public abstract class SimpleModeUtils {
         Settings.Secure.putInt(context.getContentResolver(), SETTING_SIMPLE_VIEW_ENABLED, status);
     }
 
-    private static String getGridOption(Context context) {
+    protected static String getGridOption(Context context) {
         String gridOption = "small";
         try (Cursor cursor =
                 context.getContentResolver()
@@ -205,9 +267,17 @@ public abstract class SimpleModeUtils {
                                 null,
                                 null,
                                 null)) {
+            if (cursor == null) {
+                return gridOption;
+            }
+            int nameIndex = cursor.getColumnIndex("name");
+            int defaultIndex = cursor.getColumnIndex("is_default");
+            if (nameIndex < 0 || defaultIndex < 0) {
+                return gridOption;
+            }
             while (cursor.moveToNext()) {
-                String name = cursor.getString(cursor.getColumnIndex("name"));
-                if (Boolean.parseBoolean(cursor.getString(cursor.getColumnIndex("is_default")))) {
+                String name = cursor.getString(nameIndex);
+                if (Boolean.parseBoolean(cursor.getString(defaultIndex)) && name != null) {
                     gridOption = name;
                     break;
                 }
@@ -249,18 +319,39 @@ public abstract class SimpleModeUtils {
     }
 
     protected static String getDataForFeatureToggle(Context context) {
-        RxDataStore<Preferences> rxDataStore =
-                new RxPreferenceDataStoreBuilder(context, DATA_STORE_FEATURE_TOGGLE).build();
-        Preferences preferences = rxDataStore.data().blockingFirst();
-        int displaySize = preferences.get(KEY_USER_DISPLAY_SIZE);
-        float fontSize = preferences.get(KEY_USER_FONT_SIZE);
-        String navMode = preferences.get(KEY_USER_NAVIGATION_MODE);
-        int navModeConfig = preferences.get(KEY_USER_NAVIGATION_MODE_CONFIG);
-        int touchTime = preferences.get(KEY_USER_TOUCH_TIME);
-        String gridOption = preferences.get(KEY_USER_GRID_OPTION);
-        long initTime = preferences.get(KEY_INIT_TIME);
-        rxDataStore.dispose();
-        rxDataStore.shutdownComplete().blockingAwait();
+        Preferences preferences = null;
+        try {
+            preferences = getFeatureToggleDataStore(context).data().blockingFirst();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to read feature toggle DataStore; using defaults", e);
+        }
+        Integer storedDisplaySize =
+                preferences != null ? preferences.get(KEY_USER_DISPLAY_SIZE) : null;
+        Float storedFontSize = preferences != null ? preferences.get(KEY_USER_FONT_SIZE) : null;
+        String storedNavMode =
+                preferences != null ? preferences.get(KEY_USER_NAVIGATION_MODE) : null;
+        Integer storedNavModeConfig =
+                preferences != null ? preferences.get(KEY_USER_NAVIGATION_MODE_CONFIG) : null;
+        Integer storedTouchTime =
+                preferences != null ? preferences.get(KEY_USER_TOUCH_TIME) : null;
+        String storedGridOption =
+                preferences != null ? preferences.get(KEY_USER_GRID_OPTION) : null;
+        Long storedInitTime = preferences != null ? preferences.get(KEY_INIT_TIME) : null;
+
+        int displaySize =
+                storedDisplaySize != null
+                        ? storedDisplaySize
+                        : getDefaultDisplaySizeIndex(context);
+        float fontSize = storedFontSize != null ? storedFontSize : getDefaultFontSize(context);
+        String navMode = storedNavMode != null ? storedNavMode : getNavigationMode(context);
+        int navModeConfig =
+                storedNavModeConfig != null
+                        ? storedNavModeConfig
+                        : getNavigationModeConfig(context);
+        int touchTime = storedTouchTime != null ? storedTouchTime : getDefaultTouchTime(context);
+        String gridOption = storedGridOption != null ? storedGridOption : getGridOption(context);
+        long initTime = storedInitTime != null ? storedInitTime : 0L;
+
         return String.valueOf(displaySize)
                 + ","
                 + String.valueOf(fontSize)
@@ -277,77 +368,87 @@ public abstract class SimpleModeUtils {
     }
 
     private static void restoreUserConfigs(Context context, String[] configs) {
-        setupAccessibilityAppearance(
-                context,
-                Integer.parseInt(configs[0]),
-                Float.parseFloat(configs[1]),
-                configs[2],
-                Integer.parseInt(configs[3]),
-                Integer.parseInt(configs[4]),
-                configs[5]);
+        if (configs == null || configs.length < 6) {
+            Log.w(TAG, "Skipping restoreUserConfigs: incomplete backup data");
+            return;
+        }
+        try {
+            setupAccessibilityAppearance(
+                    context,
+                    Integer.parseInt(configs[0]),
+                    Float.parseFloat(configs[1]),
+                    configs[2],
+                    Integer.parseInt(configs[3]),
+                    Integer.parseInt(configs[4]),
+                    configs[5]);
+        } catch (NumberFormatException e) {
+            Log.w(TAG, "Skipping restoreUserConfigs: malformed backup data", e);
+        }
     }
 
     private static void backupDeviceLauncherAuthority(Context context, String authority) {
-        RxDataStore<Preferences> rxDataStore =
-                new RxPreferenceDataStoreBuilder(context, DATA_STORE_FEATURE_TOGGLE).build();
-        rxDataStore
-                .updateDataAsync(
-                        preferences -> {
-                            MutablePreferences mutablePreferences =
-                                    preferences.toMutablePreferences();
-                            mutablePreferences.set(KEY_DEVICE_LAUNCHER_AUTHORITY, authority);
-                            return Single.just(mutablePreferences);
-                        })
-                .blockingGet();
-        rxDataStore.dispose();
-        rxDataStore.shutdownComplete().blockingAwait();
+        try {
+            getFeatureToggleDataStore(context)
+                    .updateDataAsync(
+                            preferences -> {
+                                MutablePreferences mutablePreferences =
+                                        preferences.toMutablePreferences();
+                                if (authority == null) {
+                                    mutablePreferences.remove(KEY_DEVICE_LAUNCHER_AUTHORITY);
+                                } else {
+                                    mutablePreferences.set(
+                                            KEY_DEVICE_LAUNCHER_AUTHORITY, authority);
+                                }
+                                return Single.just(mutablePreferences);
+                            })
+                    .blockingGet();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to backup launcher authority", e);
+        }
     }
 
     private static void backupUserConfigs(Context context) {
-        RxDataStore<Preferences> rxDataStore =
-                new RxPreferenceDataStoreBuilder(context, DATA_STORE_FEATURE_TOGGLE).build();
         DisplayDensityUtils displayDensityUtils = new DisplayDensityUtils(context);
         ContentResolver contentResolver = context.getContentResolver();
-        String[] fontSizeArray =
-                context.getResources()
-                        .getStringArray(com.android.settingslib.R.array.entryvalues_font_size);
-        String[] touchTimeArray =
-                context.getResources().getStringArray(R.array.long_press_timeout_selector_values);
         final int displaySize = displayDensityUtils.getCurrentIndex();
         final float fontSize =
                 Settings.System.getFloat(
                         contentResolver,
                         Settings.System.FONT_SCALE,
-                        Float.parseFloat(fontSizeArray[1]));
+                        getDefaultFontSize(context));
         final String navMode = getNavigationMode(context);
         final int navModeConfig = getNavigationModeConfig(context);
         final int touchTime =
                 Settings.Secure.getInt(
                         contentResolver,
                         Settings.Secure.LONG_PRESS_TIMEOUT,
-                        Integer.parseInt(touchTimeArray[0]));
+                        getDefaultTouchTime(context));
         final String gridOption = getGridOption(context);
         final long initTime = System.currentTimeMillis();
-        rxDataStore
-                .updateDataAsync(
-                        preferences -> {
-                            MutablePreferences mutablePreferences =
-                                    preferences.toMutablePreferences();
-                            mutablePreferences.set(
-                                    KEY_USER_DISPLAY_SIZE, Integer.valueOf(displaySize));
-                            mutablePreferences.set(KEY_USER_FONT_SIZE, Float.valueOf(fontSize));
-                            mutablePreferences.set(KEY_USER_NAVIGATION_MODE, navMode);
-                            mutablePreferences.set(
-                                    KEY_USER_NAVIGATION_MODE_CONFIG,
-                                    Integer.valueOf(navModeConfig));
-                            mutablePreferences.set(KEY_USER_TOUCH_TIME, Integer.valueOf(touchTime));
-                            mutablePreferences.set(KEY_USER_GRID_OPTION, gridOption);
-                            mutablePreferences.set(KEY_INIT_TIME, Long.valueOf(initTime));
-                            return Single.just(mutablePreferences);
-                        })
-                .blockingGet();
-        rxDataStore.dispose();
-        rxDataStore.shutdownComplete().blockingAwait();
+        try {
+            getFeatureToggleDataStore(context)
+                    .updateDataAsync(
+                            preferences -> {
+                                MutablePreferences mutablePreferences =
+                                        preferences.toMutablePreferences();
+                                mutablePreferences.set(
+                                        KEY_USER_DISPLAY_SIZE, Integer.valueOf(displaySize));
+                                mutablePreferences.set(
+                                        KEY_USER_FONT_SIZE, Float.valueOf(fontSize));
+                                mutablePreferences.set(KEY_USER_NAVIGATION_MODE, navMode);
+                                mutablePreferences.set(
+                                        KEY_USER_NAVIGATION_MODE_CONFIG,
+                                        Integer.valueOf(navModeConfig));
+                                mutablePreferences.set(
+                                        KEY_USER_TOUCH_TIME, Integer.valueOf(touchTime));
+                                mutablePreferences.set(KEY_USER_GRID_OPTION, gridOption);
+                                mutablePreferences.set(KEY_INIT_TIME, Long.valueOf(initTime));
+                                return Single.just(mutablePreferences);
+                            })
+                    .blockingGet();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to backup user configs", e);
+        }
     }
 
     protected static boolean isSupportedDevice(Context context) {
@@ -355,29 +456,33 @@ public abstract class SimpleModeUtils {
     }
 
     protected static void enableSimpleView(final Context context, final boolean isFromSuw) {
-        setFeatureToggleStatus(context, 1);
+        final Context appContext = context.getApplicationContext();
+        setFeatureToggleStatus(appContext, 1);
         sExecutor.execute(
                 () -> {
                     Trace.beginSection("enableSimpleView");
-                    backupUserConfigs(context);
-                    setSimpleViewConfigs(context);
-                    if (isFromSuw) {
-                        setComponentsStatusForSuw(context, false);
-                        String authority =
-                                Settings.Secure.getString(
-                                        context.getContentResolver(),
-                                        SETTING_LAUNCHER_LAYOUT_PROVIDER);
-                        if (!SIMPLE_VIEW_LAUNCHER_AUTHORITY.equals(authority)) {
-                            backupDeviceLauncherAuthority(context, authority);
+                    try {
+                        backupUserConfigs(appContext);
+                        setSimpleViewConfigs(appContext);
+                        if (isFromSuw) {
+                            setComponentsStatusForSuw(appContext, false);
+                            String authority =
+                                    Settings.Secure.getString(
+                                            appContext.getContentResolver(),
+                                            SETTING_LAUNCHER_LAYOUT_PROVIDER);
+                            if (!SIMPLE_VIEW_LAUNCHER_AUTHORITY.equals(authority)) {
+                                backupDeviceLauncherAuthority(appContext, authority);
+                            }
+                            setLauncherLayout(appContext, SIMPLE_VIEW_LAUNCHER_AUTHORITY);
                         }
-                        setLauncherLayout(context, SIMPLE_VIEW_LAUNCHER_AUTHORITY);
+                    } finally {
+                        Trace.endSection();
                     }
-                    Trace.endSection();
                     Log.d(TAG, "enableSimpleViewFromSetupWizard:" + isFromSuw);
                     FeatureFactory.getFeatureFactory()
                             .getMetricsFeatureProvider()
                             .action(
-                                    context,
+                                    appContext,
                                     isFromSuw
                                             ? SettingsEnums.ACTION_EASY_MODE_CHANGED_VIA_SETUPWIZARD
                                             : SettingsEnums.ACTION_EASY_MODE_CHANGED,
@@ -386,39 +491,50 @@ public abstract class SimpleModeUtils {
     }
 
     protected static void disableSimpleView(final Context context, final boolean isFromSuw) {
-        setFeatureToggleStatus(context, 0);
+        final Context appContext = context.getApplicationContext();
+        setFeatureToggleStatus(appContext, 0);
         sExecutor.execute(
                 () -> {
+                    long initTime = 0L;
                     Trace.beginSection("disableSimpleView");
-                    String[] configs = getDataForFeatureToggle(context).split(",");
-                    restoreUserConfigs(context, configs);
-                    long initTime = Long.parseLong(configs[6]);
-                    if (isFromSuw) {
-                        setComponentsStatusForSuw(context, true);
-                        String authority =
-                                Settings.Secure.getString(
-                                        context.getContentResolver(),
-                                        SETTING_LAUNCHER_LAYOUT_PROVIDER);
-                        RxDataStore<Preferences> rxDataStore =
-                                new RxPreferenceDataStoreBuilder(context, DATA_STORE_FEATURE_TOGGLE)
-                                        .build();
-                        String launcherAuthority =
-                                rxDataStore
-                                        .data()
-                                        .blockingFirst()
-                                        .get(KEY_DEVICE_LAUNCHER_AUTHORITY);
-                        if (SIMPLE_VIEW_LAUNCHER_AUTHORITY.equals(authority)) {
-                            setLauncherLayout(context, launcherAuthority);
+                    try {
+                        String[] configs = getDataForFeatureToggle(appContext).split(",");
+                        restoreUserConfigs(appContext, configs);
+                        if (configs.length >= 7) {
+                            try {
+                                initTime = Long.parseLong(configs[6]);
+                            } catch (NumberFormatException e) {
+                                Log.w(TAG, "Malformed initTime in feature toggle backup", e);
+                            }
                         }
-                        rxDataStore.dispose();
-                        rxDataStore.shutdownComplete().blockingAwait();
+                        if (isFromSuw) {
+                            setComponentsStatusForSuw(appContext, true);
+                            String authority =
+                                    Settings.Secure.getString(
+                                            appContext.getContentResolver(),
+                                            SETTING_LAUNCHER_LAYOUT_PROVIDER);
+                            String launcherAuthority = null;
+                            try {
+                                launcherAuthority =
+                                        getFeatureToggleDataStore(appContext)
+                                                .data()
+                                                .blockingFirst()
+                                                .get(KEY_DEVICE_LAUNCHER_AUTHORITY);
+                            } catch (RuntimeException e) {
+                                Log.w(TAG, "Failed to read launcher authority", e);
+                            }
+                            if (SIMPLE_VIEW_LAUNCHER_AUTHORITY.equals(authority)) {
+                                setLauncherLayout(appContext, launcherAuthority);
+                            }
+                        }
+                    } finally {
+                        Trace.endSection();
                     }
-                    Trace.endSection();
                     Log.d(TAG, "disableSimpleViewFromSetupWizard:" + isFromSuw);
                     FeatureFactory.getFeatureFactory()
                             .getMetricsFeatureProvider()
                             .action(
-                                    context,
+                                    appContext,
                                     isFromSuw
                                             ? SettingsEnums.ACTION_EASY_MODE_CHANGED_VIA_SETUPWIZARD
                                             : SettingsEnums.ACTION_EASY_MODE_CHANGED,
@@ -437,11 +553,7 @@ public abstract class SimpleModeUtils {
                 || Settings.System.getFloat(
                                 contentResolver,
                                 Settings.System.FONT_SCALE,
-                                Float.parseFloat(
-                                        context.getResources()
-                                                .getStringArray(
-                                                        com.android.settingslib.R.array
-                                                                .entryvalues_font_size)[1]))
+                                getDefaultFontSize(context))
                         > getSimpleViewFontSize(context);
     }
 
@@ -451,10 +563,11 @@ public abstract class SimpleModeUtils {
     }
 
     protected static boolean isCallingFromSUWEntryPoint(Activity activity) {
-        if (activity.getCallingPackage() == null) {
+        if (activity == null) {
             return false;
         }
-        return activity.getCallingPackage().equals("com.google.android.pixel.setupwizard");
+        String callingPackage = activity.getCallingPackage();
+        return "com.google.android.pixel.setupwizard".equals(callingPackage);
     }
 
     protected static void setComponentsStatusForSuw(Context context, boolean enabled) {
@@ -501,65 +614,76 @@ public abstract class SimpleModeUtils {
     }
 
     protected static void overrideDataStore(Context context, String data) {
+        if (Strings.isNullOrEmpty(data)) {
+            Log.d(TAG, "Skipping overrideDataStore: empty data");
+            return;
+        }
         String[] configs = data.split(",");
-        if (configs.length == 8 && configs[0].equals("true")) {
-            Log.d(TAG, "overrideDataStore");
-            RxDataStore<Preferences> rxDataStore =
-                    new RxPreferenceDataStoreBuilder(context, DATA_STORE_FEATURE_TOGGLE).build();
-            final int displaySize = Integer.parseInt(configs[1]);
-            final float fontSize = Float.parseFloat(configs[2]);
+        if (configs.length == 8 && "true".equals(configs[0])) {
+            final int displaySize;
+            final float fontSize;
             final String navMode = configs[3];
-            final int navModeConfig = Integer.parseInt(configs[4]);
-            final int touchTime = Integer.parseInt(configs[5]);
+            final int navModeConfig;
+            final int touchTime;
             final String gridOption = configs[6];
-            final long initTime = Long.parseLong(configs[7]);
+            final long initTime;
+            try {
+                displaySize = Integer.parseInt(configs[1]);
+                fontSize = Float.parseFloat(configs[2]);
+                navModeConfig = Integer.parseInt(configs[4]);
+                touchTime = Integer.parseInt(configs[5]);
+                initTime = Long.parseLong(configs[7]);
+            } catch (NumberFormatException e) {
+                Log.w(TAG, "Skipping overrideDataStore: malformed numeric fields", e);
+                return;
+            }
+            Log.d(TAG, "overrideDataStore");
             Log.d(TAG, "overrideDataStore-initTimeFromBackup:" + initTime);
-            rxDataStore
-                    .updateDataAsync(
-                            preferences -> {
-                                MutablePreferences mutablePreferences =
-                                        preferences.toMutablePreferences();
-                                mutablePreferences.set(
-                                        KEY_USER_DISPLAY_SIZE, Integer.valueOf(displaySize));
-                                mutablePreferences.set(KEY_USER_FONT_SIZE, Float.valueOf(fontSize));
-                                mutablePreferences.set(KEY_USER_NAVIGATION_MODE, navMode);
-                                mutablePreferences.set(
-                                        KEY_USER_NAVIGATION_MODE_CONFIG,
-                                        Integer.valueOf(navModeConfig));
-                                mutablePreferences.set(
-                                        KEY_USER_TOUCH_TIME, Integer.valueOf(touchTime));
-                                mutablePreferences.set(KEY_USER_GRID_OPTION, gridOption);
-                                mutablePreferences.set(KEY_INIT_TIME, Long.valueOf(initTime));
-                                return Single.just(mutablePreferences);
-                            })
-                    .blockingGet();
-            rxDataStore.dispose();
-            rxDataStore.shutdownComplete().blockingAwait();
+            try {
+                getFeatureToggleDataStore(context)
+                        .updateDataAsync(
+                                preferences -> {
+                                    MutablePreferences mutablePreferences =
+                                            preferences.toMutablePreferences();
+                                    mutablePreferences.set(
+                                            KEY_USER_DISPLAY_SIZE, Integer.valueOf(displaySize));
+                                    mutablePreferences.set(
+                                            KEY_USER_FONT_SIZE, Float.valueOf(fontSize));
+                                    mutablePreferences.set(KEY_USER_NAVIGATION_MODE, navMode);
+                                    mutablePreferences.set(
+                                            KEY_USER_NAVIGATION_MODE_CONFIG,
+                                            Integer.valueOf(navModeConfig));
+                                    mutablePreferences.set(
+                                            KEY_USER_TOUCH_TIME, Integer.valueOf(touchTime));
+                                    mutablePreferences.set(KEY_USER_GRID_OPTION, gridOption);
+                                    mutablePreferences.set(
+                                            KEY_INIT_TIME, Long.valueOf(initTime));
+                                    return Single.just(mutablePreferences);
+                                })
+                        .blockingGet();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Failed to update feature toggle DataStore", e);
+            }
         }
     }
 
     protected static String getCurrentAccessibilityAppearanceConfigs(Context context) {
         DisplayDensityUtils displayDensityUtils = new DisplayDensityUtils(context);
         ContentResolver contentResolver = context.getContentResolver();
-        String[] fontSizeArray =
-                context.getResources()
-                        .getStringArray(com.android.settingslib.R.array.entryvalues_font_size);
-        String[] touchTimeArray =
-                context.getResources().getStringArray(R.array.long_press_timeout_selector_values);
         boolean isSimpleViewEnabled = isSimpleViewEnabled(context);
         int displaySize = displayDensityUtils.getCurrentIndex();
         float fontSize =
                 Settings.System.getFloat(
                         contentResolver,
                         Settings.System.FONT_SCALE,
-                        Float.parseFloat(fontSizeArray[1]));
+                        getDefaultFontSize(context));
         String navMode = getNavigationMode(context);
         int navModeConfig = getNavigationModeConfig(context);
         int touchTime =
                 Settings.Secure.getInt(
                         contentResolver,
                         Settings.Secure.LONG_PRESS_TIMEOUT,
-                        Integer.parseInt(touchTimeArray[0]));
+                        getDefaultTouchTime(context));
         return String.valueOf(isSimpleViewEnabled)
                 + ","
                 + String.valueOf(displaySize)
@@ -591,19 +715,19 @@ public abstract class SimpleModeUtils {
                         context,
                         SettingsEnums.ACTION_RESTORE_SIMPLE_VIEW_RESULT_IN_SUW,
                         Boolean.parseBoolean(configs[0]));
-        RxDataStore<Preferences> rxDataStore =
-                new RxPreferenceDataStoreBuilder(context, DATA_STORE_BACKUP_RESTORE).build();
-        rxDataStore
-                .updateDataAsync(
-                        preferences -> {
-                            MutablePreferences mutablePreferences =
-                                    preferences.toMutablePreferences();
-                            mutablePreferences.set(KEY_PREVIOUS_DEVICE_SETTINGS, data);
-                            return Single.just(mutablePreferences);
-                        })
-                .blockingGet();
-        rxDataStore.dispose();
-        rxDataStore.shutdownComplete().blockingAwait();
+        try {
+            getBackupRestoreDataStore(context)
+                    .updateDataAsync(
+                            preferences -> {
+                                MutablePreferences mutablePreferences =
+                                        preferences.toMutablePreferences();
+                                mutablePreferences.set(KEY_PREVIOUS_DEVICE_SETTINGS, data);
+                                return Single.just(mutablePreferences);
+                            })
+                    .blockingGet();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to persist backup restore DataStore", e);
+        }
     }
 
     protected static void setupAccessibilityAppearance(
@@ -621,20 +745,28 @@ public abstract class SimpleModeUtils {
         List<ConfigurationChangeSetting> forcedDisplayDensitySetting =
                 displayDensityUtils.getForcedDisplayDensitySetting(displaySize);
         forcedDisplayDensitySetting.add(new ConfigurationChangeSetting.FontScaleSetting(fontScale));
-        try {
-            WindowManagerGlobal.getWindowManagerService()
-                    .setConfigurationChangeSettingsForUser(
-                            forcedDisplayDensitySetting, UserHandle.myUserId());
-        } catch (RemoteException unused) {
-            Log.w(TAG, "Unable to save forced display density and font size settings");
+        IWindowManager windowManager = WindowManagerGlobal.getWindowManagerService();
+        if (windowManager != null) {
+            try {
+                windowManager.setConfigurationChangeSettingsForUser(
+                        forcedDisplayDensitySetting, UserHandle.myUserId());
+            } catch (RemoteException unused) {
+                Log.w(TAG, "Unable to save forced display density and font size settings");
+            }
+        } else {
+            Log.w(TAG, "WindowManagerService unavailable; skipping display/font config update");
         }
         if (navMode != null && navModeConfig != -1) {
-            try {
-                overlayManager.setEnabledExclusiveInCategory(navMode, UserHandle.USER_CURRENT);
-                Settings.Secure.putInt(
-                        contentResolver, Settings.Secure.NAVIGATION_MODE, navModeConfig);
-            } catch (RemoteException e) {
-                throw e.rethrowFromSystemServer();
+            if (overlayManager != null) {
+                try {
+                    overlayManager.setEnabledExclusiveInCategory(navMode, UserHandle.USER_CURRENT);
+                    Settings.Secure.putInt(
+                            contentResolver, Settings.Secure.NAVIGATION_MODE, navModeConfig);
+                } catch (RemoteException e) {
+                    throw e.rethrowFromSystemServer();
+                }
+            } else {
+                Log.w(TAG, "OverlayManager service unavailable; skipping navigation mode update");
             }
         }
         Settings.Secure.putInt(contentResolver, Settings.Secure.LONG_PRESS_TIMEOUT, touchTime);
@@ -657,13 +789,15 @@ public abstract class SimpleModeUtils {
     }
 
     protected static String getPreviousDeviceSettings(Context context) {
-        RxDataStore<Preferences> rxDataStore =
-                new RxPreferenceDataStoreBuilder(context, DATA_STORE_BACKUP_RESTORE).build();
-        String previousDeviceSettings =
-                rxDataStore.data().blockingFirst().get(KEY_PREVIOUS_DEVICE_SETTINGS);
-        rxDataStore.dispose();
-        rxDataStore.shutdownComplete().blockingAwait();
-        return previousDeviceSettings;
+        try {
+            return getBackupRestoreDataStore(context)
+                    .data()
+                    .blockingFirst()
+                    .get(KEY_PREVIOUS_DEVICE_SETTINGS);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to read backup restore DataStore", e);
+            return null;
+        }
     }
 
     protected static int getAccumulatedTimeLevel(long initTime) {

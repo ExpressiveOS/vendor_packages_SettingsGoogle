@@ -1,5 +1,6 @@
 package com.google.android.settings.wifi.dpp
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -40,6 +41,10 @@ import kotlin.random.Random
 class MaterialShapeQrFragment : Fragment() {
 
     companion object {
+        private const val INTRO_DURATION_MS = 3000L
+        private const val FINAL_STATIC_FRAME_MS = 3001L
+        private const val FINDER_STATIC_FRAME_MS = 2834L
+
         @JvmStatic private var disableAnimationForTesting: Boolean = false
 
         fun createQrCode(content: String, ecLevel: ErrorCorrectionLevel): QRCode {
@@ -96,7 +101,9 @@ class MaterialShapeQrFragment : Fragment() {
     private var qrcodeBitmapSize: Int = 0
     private var qrStartTime: Long = 0L
     private var hasFinalDataImage: Boolean = false
+    private var hasFinalFinderImage: Boolean = false
     private var isMotionPaused: Boolean = false
+    private var isDrawListenerRegistered: Boolean = false
 
     private lateinit var frameLayoutView: View
     private var hostContext: Context? = null
@@ -104,10 +111,32 @@ class MaterialShapeQrFragment : Fragment() {
     private lateinit var qrCodeViewForFinderPatterns: ImageView
     private lateinit var qrCodeViewForNonFinderPatterns: ImageView
     private lateinit var qrCodeViewForStandard: ImageView
-    private lateinit var bitmapForFinderPatterns: Bitmap
-    private lateinit var bitmapForNonFinderPatterns: Bitmap
+    private var bitmapForFinderPatterns: Bitmap? = null
+    private var bitmapForNonFinderPatterns: Bitmap? = null
+    private var bitmapForStandard: Bitmap? = null
 
     private val onDrawListener = ViewTreeObserver.OnDrawListener { onDrawCallback() }
+
+    private fun isAnimationEnabled(): Boolean =
+        !disableAnimationForTesting && ValueAnimator.areAnimatorsEnabled()
+
+    private fun addOnDrawListener() {
+        if (isDrawListenerRegistered || !::frameLayoutView.isInitialized) return
+        val observer = frameLayoutView.viewTreeObserver
+        if (observer.isAlive) {
+            observer.addOnDrawListener(onDrawListener)
+            isDrawListenerRegistered = true
+        }
+    }
+
+    private fun removeOnDrawListener() {
+        if (!isDrawListenerRegistered || !::frameLayoutView.isInitialized) return
+        val observer = frameLayoutView.viewTreeObserver
+        if (observer.isAlive) {
+            observer.removeOnDrawListener(onDrawListener)
+        }
+        isDrawListenerRegistered = false
+    }
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
@@ -172,9 +201,7 @@ class MaterialShapeQrFragment : Fragment() {
         val view = inflater.inflate(R.layout.material_shape_qr_fragment, container, false)
         frameLayoutView = view.findViewById(R.id.material_shape_qr_fragment)
 
-        if (!disableAnimationForTesting) {
-            frameLayoutView.viewTreeObserver.addOnDrawListener(onDrawListener)
-        }
+        isDrawListenerRegistered = false
 
         frameLayoutView.setOnClickListener { onQrCodeClicked() }
         ViewCompat.setAccessibilityDelegate(frameLayoutView, qrCodeAccessibilityDelegate())
@@ -188,19 +215,74 @@ class MaterialShapeQrFragment : Fragment() {
 
         qrCodeViewForBackground = view.findViewById(R.id.qr_code_background_view)
         applyLottieDynamicColor()
-        qrCodeViewForBackground.playAnimation()
 
         qrCodeViewForStandard = view.findViewById(R.id.standard_qr_code_img_view)
         qrCodeViewForStandard.contentDescription = contentDescription
 
+        if (isAnimationEnabled() && !isMotionPaused) {
+            if (!hasFinalDataImage || !hasFinalFinderImage) {
+                addOnDrawListener()
+            }
+            qrCodeViewForBackground.playAnimation()
+        } else {
+            qrCodeViewForBackground.cancelAnimation()
+            qrCodeViewForBackground.progress = 1f
+            setBackgroundFinalState()
+        }
+
+        val existingContent = qrCodeContent
+        if (existingContent != null
+                && hostContext != null
+                && (bitmapForFinderPatterns == null || bitmapForNonFinderPatterns == null)) {
+            createMaterialShapeQRCode(existingContent, qrCodeEcLevel)
+        } else if (qrcodeLineCount > 0 && !isAnimationEnabled() && !isMotionPaused) {
+            renderStaticFinalQr()
+        }
+
         Trace.endSection()
         return view
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::qrCodeViewForBackground.isInitialized || isMotionPaused) return
+        if (isAnimationEnabled()) {
+            if (qrCodeViewForBackground.visibility == View.VISIBLE) {
+                if (qrCodeViewForBackground.progress == 0f && !qrCodeViewForBackground.isAnimating) {
+                    qrCodeViewForBackground.playAnimation()
+                } else {
+                    qrCodeViewForBackground.resumeAnimation()
+                }
+            }
+            if (qrcodeLineCount > 0 && (!hasFinalDataImage || !hasFinalFinderImage)) {
+                addOnDrawListener()
+                frameLayoutView.invalidate()
+            }
+        } else {
+            qrCodeViewForBackground.cancelAnimation()
+            qrCodeViewForBackground.progress = 1f
+            setBackgroundFinalState()
+            removeOnDrawListener()
+            if (qrcodeLineCount > 0 && (!hasFinalDataImage || !hasFinalFinderImage)) {
+                renderStaticFinalQr()
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        removeOnDrawListener()
+        if (::qrCodeViewForBackground.isInitialized) {
+            qrCodeViewForBackground.pauseAnimation()
+        }
     }
 
     private fun onQrCodeClicked() {
         val content = qrCodeContent ?: return
 
         isMotionPaused = true
+        removeOnDrawListener()
+        qrCodeViewForBackground.cancelAnimation()
         qrCodeViewForBackground.visibility = View.GONE
         qrCodeViewForNonFinderPatterns.visibility = View.GONE
         qrCodeViewForFinderPatterns.visibility = View.GONE
@@ -208,6 +290,11 @@ class MaterialShapeQrFragment : Fragment() {
 
         val pixelSize = 8 * (qrcodeLineCount + 8)
         val bitmap = QrCodeGenerator.encodeQrCode(content, pixelSize)
+        qrCodeViewForStandard.setImageBitmap(null)
+        bitmapForStandard?.let {
+            if (!it.isRecycled) it.recycle()
+        }
+        bitmapForStandard = bitmap
         qrCodeViewForStandard.setImageBitmap(bitmap)
     }
 
@@ -229,8 +316,42 @@ class MaterialShapeQrFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        removeOnDrawListener()
+        if (::qrCodeViewForBackground.isInitialized) {
+            qrCodeViewForBackground.cancelAnimation()
+        }
+        if (::qrCodeViewForFinderPatterns.isInitialized) {
+            qrCodeViewForFinderPatterns.setImageBitmap(null)
+        }
+        if (::qrCodeViewForNonFinderPatterns.isInitialized) {
+            qrCodeViewForNonFinderPatterns.setImageBitmap(null)
+        }
+        if (::qrCodeViewForStandard.isInitialized) {
+            qrCodeViewForStandard.setImageBitmap(null)
+        }
+        recycleQrBitmaps()
+        bitmapForStandard?.let {
+            if (!it.isRecycled) it.recycle()
+        }
+        bitmapForStandard = null
         super.onDestroyView()
-        frameLayoutView.viewTreeObserver.removeOnDrawListener(onDrawListener)
+    }
+
+    private fun recycleQrBitmaps() {
+        if (::qrCodeViewForFinderPatterns.isInitialized) {
+            qrCodeViewForFinderPatterns.setImageBitmap(null)
+        }
+        if (::qrCodeViewForNonFinderPatterns.isInitialized) {
+            qrCodeViewForNonFinderPatterns.setImageBitmap(null)
+        }
+        bitmapForFinderPatterns?.let {
+            if (!it.isRecycled) it.recycle()
+        }
+        bitmapForFinderPatterns = null
+        bitmapForNonFinderPatterns?.let {
+            if (!it.isRecycled) it.recycle()
+        }
+        bitmapForNonFinderPatterns = null
     }
 
     override fun onDetach() {
@@ -267,6 +388,7 @@ class MaterialShapeQrFragment : Fragment() {
         qrcode = createQrCode(content, ecLevel)
         qrStartTime = System.currentTimeMillis()
         hasFinalDataImage = false
+        hasFinalFinderImage = false
         qrcodeLineCount = qrcode.matrix.width
 
         val metrics = context.resources.displayMetrics
@@ -280,7 +402,9 @@ class MaterialShapeQrFragment : Fragment() {
 
         finderPatternShapeList.clear()
         dataModuleShapeList.clear()
+        backgroundModuleShapeList.clear()
 
+        recycleQrBitmaps()
         bitmapForNonFinderPatterns =
             Bitmap.createBitmap(qrcodeBitmapSize, qrcodeBitmapSize, Bitmap.Config.ARGB_8888)
         bitmapForFinderPatterns =
@@ -368,6 +492,18 @@ class MaterialShapeQrFragment : Fragment() {
         searchAndCreateSmallForegroundSquareShapes(dataModuleShapeList)
 
         searchAndCreateSmallBackgroundSquareShapes(backgroundModuleShapeList)
+
+        if (!isMotionPaused) {
+            if (!isAnimationEnabled()) {
+                renderStaticFinalQr()
+                removeOnDrawListener()
+            } else {
+                addOnDrawListener()
+                if (::frameLayoutView.isInitialized) {
+                    frameLayoutView.invalidate()
+                }
+            }
+        }
     }
 
     private fun createRendererForShape(
@@ -706,36 +842,76 @@ class MaterialShapeQrFragment : Fragment() {
         return base + jitter
     }
 
+    private fun setBackgroundFinalState() {
+        if (!::qrCodeViewForBackground.isInitialized) return
+        qrCodeViewForBackground.scaleX = 1f
+        qrCodeViewForBackground.scaleY = 1f
+        qrCodeViewForBackground.addValueCallback(
+            KeyPath("**", ".bg", "**"),
+            LottieProperty.COLOR_FILTER,
+        ) {
+            PorterDuffColorFilter(backgroundShapeColor, PorterDuff.Mode.SRC)
+        }
+    }
+
+    private fun renderStaticFinalQr() {
+        if (qrcodeLineCount == 0 || !::qrCodeViewForFinderPatterns.isInitialized) return
+        drawModules(FINAL_STATIC_FRAME_MS)
+        drawFinderPatterns(FINDER_STATIC_FRAME_MS)
+        setBackgroundFinalState()
+        hasFinalDataImage = true
+        hasFinalFinderImage = true
+    }
+
     private fun onDrawCallback() {
         if (qrcodeLineCount == 0 || isMotionPaused) return
-        Trace.beginSection("onDraw")
-
-        val elapsed = System.currentTimeMillis() - qrStartTime
-        if (elapsed <= 3000L) {
-            drawModules(elapsed)
-        } else if (!hasFinalDataImage) {
-            drawModules(elapsed)
-            hasFinalDataImage = true
+        if (hasFinalDataImage && hasFinalFinderImage) {
+            frameLayoutView.post { removeOnDrawListener() }
+            return
         }
-        drawFinderPatterns(elapsed)
-        drawAnimationBackground(elapsed)
+        Trace.beginSection("onDraw")
+        try {
+            if (!isAnimationEnabled()) {
+                renderStaticFinalQr()
+                if (::qrCodeViewForBackground.isInitialized) {
+                    qrCodeViewForBackground.cancelAnimation()
+                    qrCodeViewForBackground.progress = 1f
+                }
+                frameLayoutView.post { removeOnDrawListener() }
+                return
+            }
 
-        Trace.endSection()
+            val elapsed = System.currentTimeMillis() - qrStartTime
+            if (elapsed <= INTRO_DURATION_MS) {
+                drawModules(elapsed)
+                drawFinderPatterns(elapsed)
+                drawAnimationBackground(elapsed)
+            } else {
+                renderStaticFinalQr()
+                frameLayoutView.post { removeOnDrawListener() }
+            }
+        } finally {
+            Trace.endSection()
+        }
     }
 
     private fun drawFinderPatterns(elapsedMs: Long) {
-        bitmapForFinderPatterns.eraseColor(0)
-        val canvas = Canvas(bitmapForFinderPatterns)
+        val bitmap = bitmapForFinderPatterns ?: return
+        if (bitmap.isRecycled || !::qrCodeViewForFinderPatterns.isInitialized) return
+        bitmap.eraseColor(0)
+        val canvas = Canvas(bitmap)
         drawShapeListOnCanvas(finderPatternShapeList, canvas, elapsedMs)
-        qrCodeViewForFinderPatterns.setImageBitmap(bitmapForFinderPatterns)
+        qrCodeViewForFinderPatterns.setImageBitmap(bitmap)
     }
 
     private fun drawModules(elapsedMs: Long) {
-        bitmapForNonFinderPatterns.eraseColor(0)
-        val canvas = Canvas(bitmapForNonFinderPatterns)
+        val bitmap = bitmapForNonFinderPatterns ?: return
+        if (bitmap.isRecycled || !::qrCodeViewForNonFinderPatterns.isInitialized) return
+        bitmap.eraseColor(0)
+        val canvas = Canvas(bitmap)
         drawShapeListOnCanvas(dataModuleShapeList, canvas, elapsedMs)
         drawShapeListOnCanvas(backgroundModuleShapeList, canvas, elapsedMs)
-        qrCodeViewForNonFinderPatterns.setImageBitmap(bitmapForNonFinderPatterns)
+        qrCodeViewForNonFinderPatterns.setImageBitmap(bitmap)
     }
 
     private fun drawShapeListOnCanvas(

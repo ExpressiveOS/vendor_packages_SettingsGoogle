@@ -27,6 +27,21 @@ public class SimpleModeTogglePreferenceController extends TogglePreferenceContro
         mParent = fragment;
     }
 
+    void registerDialogResultListener() {
+        if (mParent == null || !mParent.isAdded() || mParent.getView() == null) {
+            return;
+        }
+        mParent.getParentFragmentManager()
+                .setFragmentResultListener(
+                        REQUEST_KEY,
+                        mParent.getViewLifecycleOwner(),
+                        (requestKey, result) -> {
+                            if (mPreference != null) {
+                                updateState(mPreference);
+                            }
+                        });
+    }
+
     @Override
     public int getAvailabilityStatus() {
         return mIsSupportedDevice ? AVAILABLE : CONDITIONALLY_UNAVAILABLE;
@@ -43,17 +58,22 @@ public class SimpleModeTogglePreferenceController extends TogglePreferenceContro
         mPreference = preferenceScreen.findPreference(getPreferenceKey());
     }
 
-    private void showDialogWithMode(int mode) {
+    private boolean showDialogWithMode(int mode) {
+        if (mParent == null || !mParent.isAdded()) {
+            return false;
+        }
+        FragmentManager parentFragmentManager = mParent.getParentFragmentManager();
+        if (parentFragmentManager.isStateSaved()
+                || parentFragmentManager.findFragmentByTag(KEY_TAG_DIALOG_WITH_MODE) != null) {
+            return false;
+        }
+        registerDialogResultListener();
         Bundle bundle = new Bundle();
         bundle.putInt("dialog_mode", mode);
         SimpleViewDialogFragment simpleViewDialogFragment = new SimpleViewDialogFragment();
         simpleViewDialogFragment.setArguments(bundle);
-        FragmentManager parentFragmentManager = mParent.getParentFragmentManager();
-        parentFragmentManager.setFragmentResultListener(
-                REQUEST_KEY,
-                mParent.getViewLifecycleOwner(),
-                (requestKey, result) -> updateState(mPreference));
         simpleViewDialogFragment.show(parentFragmentManager, KEY_TAG_DIALOG_WITH_MODE);
+        return true;
     }
 
     @Override
@@ -61,15 +81,16 @@ public class SimpleModeTogglePreferenceController extends TogglePreferenceContro
         if (isChecked) {
             if (SimpleModeUtils.isFontOrDisplaySmaller(mContext)) {
                 showDialogWithMode(0);
-            } else {
-                SimpleModeUtils.enableSimpleView(
-                        mContext,
-                        SimpleModeUtils.isCallingFromSUWEntryPoint(mParent.requireActivity()));
+                return false;
             }
-        } else {
-            showDialogWithMode(1);
+            boolean isFromSuw =
+                    mParent != null
+                            && SimpleModeUtils.isCallingFromSUWEntryPoint(mParent.getActivity());
+            SimpleModeUtils.enableSimpleView(mContext, isFromSuw);
+            return true;
         }
-        return true;
+        showDialogWithMode(1);
+        return false;
     }
 
     @Override

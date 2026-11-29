@@ -76,7 +76,9 @@ class BatterySaverModeDataStore(private val context: Context) :
     }
 
     override fun onLastObserverRemoved() {
-        context.contentResolver.unregisterContentObserver(contentObserver)
+        if (::contentObserver.isInitialized) {
+            context.contentResolver.unregisterContentObserver(contentObserver)
+        }
     }
 
     fun refreshFlipendoStates(notify: Boolean) {

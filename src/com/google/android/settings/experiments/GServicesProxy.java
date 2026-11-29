@@ -6,8 +6,10 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 
-import java.util.concurrent.Executors;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -18,6 +20,24 @@ public abstract class GServicesProxy {
                     .scheme("content")
                     .authority("com.google.android.settings.intelligence.provider.serviceflags")
                     .build();
+    private static final ExecutorService sExecutor = createExecutor();
+
+    private static ExecutorService createExecutor() {
+        ThreadPoolExecutor executor =
+                new ThreadPoolExecutor(
+                        /* corePoolSize= */ 2,
+                        /* maximumPoolSize= */ 2,
+                        /* keepAliveTime= */ 30L,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(),
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "GServicesProxy");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
 
     public static boolean getBoolean(
             ContentResolver contentResolver, String key, boolean defaultValue) {
@@ -51,20 +71,33 @@ public abstract class GServicesProxy {
 
     private static Bundle getResult(
             final ContentResolver contentResolver, final String method, final Bundle extras) {
+        Future<Bundle> future = null;
         try {
-            FutureTask<Bundle> futureTask =
-                    new FutureTask<>(
+            future =
+                    sExecutor.submit(
                             () -> {
                                 try (ContentProviderClient client =
                                         contentResolver.acquireUnstableContentProviderClient(
                                                 PROXY_AUTHORITY)) {
+                                    if (client == null) {
+                                        return null;
+                                    }
                                     return client.call(method, null, extras);
                                 }
                             });
-            Executors.newSingleThreadExecutor().submit(futureTask);
-            return futureTask.get(100L, TimeUnit.MILLISECONDS);
+            return future.get(100L, TimeUnit.MILLISECONDS);
         } catch (TimeoutException unused) {
+            if (future != null) {
+                future.cancel(true);
+            }
             Log.w(TAG, "Timeout to query service flag provider for method " + method);
+            return null;
+        } catch (InterruptedException e) {
+            if (future != null) {
+                future.cancel(true);
+            }
+            Thread.currentThread().interrupt();
+            Log.w(TAG, "Interrupted while querying service flag provider for method " + method, e);
             return null;
         } catch (Exception e) {
             Log.e(TAG, "Failed to query service flag provider for method " + method, e);
