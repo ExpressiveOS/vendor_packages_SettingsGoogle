@@ -86,27 +86,6 @@ public class SetupSystemLocalePickerActivity extends Activity {
         if (headerMixin != null && headerMixin.getTextView() != null) {
             headerMixin.getTextView().setVisibility(View.GONE);
         }
-        ImageView imageView = findViewById(com.google.android.setupdesign.R.id.sud_layout_icon);
-        if (getResources()
-                        .getBoolean(
-                                com.android.settings.R.bool
-                                        .config_force_showing_icon_on_locale_picker_screen)
-                && imageView != null) {
-            TypedValue typedValue = new TypedValue();
-            if (getTheme()
-                    .resolveAttribute(
-                            com.google.android.setupdesign.R.attr.sudGlifIconSize,
-                            typedValue,
-                            true)) {
-                int dimension = (int) typedValue.getDimension(getResources().getDisplayMetrics());
-                ViewGroup.LayoutParams layoutParams = imageView.getLayoutParams();
-                if (layoutParams != null) {
-                    layoutParams.width = dimension;
-                    layoutParams.height = dimension;
-                    imageView.setLayoutParams(layoutParams);
-                }
-            }
-        }
         mRecyclerView = layout.getRecyclerView();
         mAdapter = (RecyclerItemAdapter) layout.getAdapter();
         LocaleSelectedListener localeSelectedListener =

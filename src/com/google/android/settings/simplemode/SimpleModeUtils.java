@@ -178,9 +178,9 @@ public abstract class SimpleModeUtils {
     }
 
     protected static int getDefaultTouchTime(Context context) {
-        String[] touchTimeArray =
-                context.getResources().getStringArray(R.array.long_press_timeout_selector_values);
-        return touchTimeArray.length > 0 ? Integer.parseInt(touchTimeArray[0]) : 400;
+        int[] touchTimeArray =
+                context.getResources().getIntArray(R.array.long_press_timeout_selector_int_values);
+        return touchTimeArray.length > 0 ? touchTimeArray[0] : 400;
     }
 
     protected static int getDefaultDisplaySizeIndex(Context context) {
@@ -244,9 +244,9 @@ public abstract class SimpleModeUtils {
     }
 
     private static int getSimpleViewTouchTime(Context context) {
-        return Integer.parseInt(
-                context.getResources()
-                        .getStringArray(R.array.long_press_timeout_selector_values)[1]);
+        int[] touchTimeArray =
+                context.getResources().getIntArray(R.array.long_press_timeout_selector_int_values);
+        return touchTimeArray.length > 1 ? touchTimeArray[1] : 1000;
     }
 
     private static Uri getUriForSetDefaultGrid(Context context) {
