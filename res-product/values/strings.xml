@@ -14,4 +14,14 @@
 
     <!-- Title for Display settings [CHAR LIMIT=30] -->
     <string name="display_settings" product="default">Display &amp; touch</string>
+
+    <!-- Override AOSP res-product help URLs for product="default" -->
+    <string name="help_url_dark_theme_link" product="default" translatable="false">https://support.google.com/accessibility/android/answer/6151800</string>
+    <string name="help_url_magnification" product="default" translatable="false">https://support.google.com/talkback/answer/6006949</string>
+    <string name="help_url_color_correction" product="default" translatable="false">https://support.google.com/talkback/answer/6151850</string>
+    <string name="help_url_autoclick" product="default" translatable="false">https://support.google.com/accessibility/android/answer/7071579</string>
+    <string name="help_url_caption" product="default" translatable="false">https://support.google.com/accessibility/android/answer/6006554</string>
+    <string name="help_url_timeout" product="default" translatable="false">https://support.google.com/accessibility/android/answer/9426889</string>
+    <string name="help_url_color_inversion" product="default" translatable="false">https://support.google.com/accessibility/android/answer/6151800</string>
+    <string name="help_uri_private_dns" product="default" translatable="false">https://support.google.com/pixelphone/answer/2819583</string>
 </resources>
