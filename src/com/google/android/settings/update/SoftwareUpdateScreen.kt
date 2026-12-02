@@ -18,7 +18,7 @@ import com.android.settingslib.metadata.PreferenceHierarchy
 import com.android.settingslib.metadata.PreferenceMetadata
 import com.android.settingslib.metadata.PreferenceSummaryProvider
 import com.android.settingslib.metadata.preferenceHierarchy
-import com.android.settingslib.metadata.preferencesapi.preconditions.PreconditionStability
+import com.android.settingslib.metadata.preferencesapi.Stability
 import com.android.settingslib.widget.SettingsThemeHelper
 import com.google.android.settings.R
 import kotlinx.coroutines.CoroutineScope
@@ -47,7 +47,7 @@ class SoftwareUpdateScreen :
     override val availabilityDescription: String =
         "Requires Android 16 (Baklava) or higher with the 'Material Expressive Design' feature enabled."
 
-    override fun getAvailabilityStability(): PreconditionStability = PreconditionStability.UNSTABLE
+    override fun getAvailabilityStability(): Stability = Stability.UNSTABLE
 
     override fun getMetricsCategory(): Int = SettingsEnums.SETTINGS_SOFTWARE_UPDATES
 
@@ -111,7 +111,7 @@ class SoftwareUpdateScreen :
 
         override fun isAvailable(context: Context): Boolean = screenMetadata.isAvailable(context)
 
-        override fun getAvailabilityStability(): PreconditionStability =
+        override fun getAvailabilityStability(): Stability =
             screenMetadata.getAvailabilityStability()
 
         override fun getSummary(context: Context): CharSequence? =

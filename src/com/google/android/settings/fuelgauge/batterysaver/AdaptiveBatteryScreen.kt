@@ -19,7 +19,7 @@ import com.android.settingslib.metadata.PreferenceLifecycleProvider
 import com.android.settingslib.metadata.PreferenceMetadata
 import com.android.settingslib.metadata.PreferenceSummaryProvider
 import com.android.settingslib.metadata.preferenceHierarchy
-import com.android.settingslib.metadata.preferencesapi.preconditions.PreconditionStability
+import com.android.settingslib.metadata.preferencesapi.Stability
 import com.google.android.settings.R
 import kotlinx.coroutines.CoroutineScope
 
@@ -67,8 +67,8 @@ class AdaptiveBatteryScreen(context: Context) :
 
     override fun isAvailable(context: Context): Boolean = isAdaptiveBatteryAvailable(context)
 
-    override fun getAvailabilityStability(): PreconditionStability =
-        PreconditionStability.STABLE_UNTIL_APK_UPDATE
+    override fun getAvailabilityStability(): Stability =
+        Stability.STABLE_UNTIL_APK_UPDATE
 
     override fun getSummary(context: Context): CharSequence =
         context.getString(

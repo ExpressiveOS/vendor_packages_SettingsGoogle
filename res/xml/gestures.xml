@@ -50,11 +50,11 @@
         settings:controller="com.android.settings.gestures.TapScreenGesturePreferenceController" />
 
     <Preference
-        android:title="@string/double_tap_screen_to_sleep_title"
         android:key="gesture_double_tap_screen_to_sleep_summary"
+        android:title="@string/double_tap_screen_to_sleep_title"
         android:fragment="com.android.settings.gestures.DoubleTapScreenToSleepSettings"
-        settings:controller="com.android.settings.gestures.DoubleTapScreenToSleepPreferenceController"
-        settings:searchable="false" />
+        settings:searchable="false"
+        settings:controller="com.android.settings.gestures.DoubleTapScreenToSleepPreferenceController" />
 
     <Preference
         android:key="double_tap"
