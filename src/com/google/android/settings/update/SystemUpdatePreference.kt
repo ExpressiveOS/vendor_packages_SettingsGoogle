@@ -1,6 +1,8 @@
 package com.google.android.settings.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -13,6 +15,9 @@ import com.android.settingslib.DeviceInfoUtils
 import com.google.android.settings.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "SystemUpdatePreference"
 
 @Composable
 fun SystemUpdatePreference(status: Int) {
@@ -23,17 +28,27 @@ fun SystemUpdatePreference(status: Int) {
         summary = { updateInfo(context, status) },
         imageVector = ImageVector.vectorResource(R.drawable.software_update_system_update),
         status = status,
-        onClick = { coroutineScope.launch(Dispatchers.Default) { onSystemUpdateClick(context) } },
+        onClick = { coroutineScope.launch { onSystemUpdateClick(context) } },
     )
 }
 
-private fun onSystemUpdateClick(context: Context) {
-    ClientInitiatedActionRepository(context).onSystemUpdate()
+private suspend fun onSystemUpdateClick(context: Context) {
     val intent =
-        SystemUpdatePreferenceController.resolveExpressiveUpdaterIntent(context)
-            ?: SystemUpdateRepository(context).getSystemUpdateIntent()
+        withContext(Dispatchers.Default) {
+            ClientInitiatedActionRepository(context).onSystemUpdate()
+            SystemUpdatePreferenceController.resolveExpressiveUpdaterIntent(context)
+                ?: SystemUpdateRepository(context).getSystemUpdateIntent()
+        }
     if (intent != null) {
-        context.startActivity(intent)
+        withContext(Dispatchers.Main) {
+            try {
+                context.startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "Unable to launch system update activity", e)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Unable to launch system update activity", e)
+            }
+        }
     }
 }
 

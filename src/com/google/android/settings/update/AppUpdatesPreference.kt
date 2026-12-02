@@ -1,14 +1,18 @@
 package com.google.android.settings.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import com.google.android.settings.R
+
+private const val TAG = "AppUpdatesPreference"
 
 @Composable
 fun AppUpdatesPreference() {
@@ -23,5 +27,12 @@ fun AppUpdatesPreference() {
 }
 
 private fun onAppUpdateClick(context: Context) {
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/apps")))
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/apps"))
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Log.w(TAG, "Unable to open app updates page", e)
+    } catch (e: SecurityException) {
+        Log.w(TAG, "Unable to open app updates page", e)
+    }
 }

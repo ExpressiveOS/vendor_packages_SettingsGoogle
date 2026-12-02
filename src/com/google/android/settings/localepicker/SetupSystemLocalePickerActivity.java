@@ -24,6 +24,7 @@ import com.google.android.setupdesign.template.HeaderMixin;
 import com.google.android.setupdesign.util.ThemeHelper;
 
 public class SetupSystemLocalePickerActivity extends Activity {
+    private static final String TAG = "SetupSystemLocalePickerActivity";
     private RecyclerItemAdapter mAdapter;
     private ViewTreeObserver.OnGlobalFocusChangeListener mFocusChangeListener = null;
     private RecyclerView mRecyclerView;
@@ -38,7 +39,7 @@ public class SetupSystemLocalePickerActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (mRecyclerView != null) {
+        if (mRecyclerView != null && mFocusChangeListener != null) {
             mRecyclerView
                     .getViewTreeObserver()
                     .addOnGlobalFocusChangeListener(mFocusChangeListener);
@@ -48,7 +49,7 @@ public class SetupSystemLocalePickerActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (mRecyclerView != null) {
+        if (mRecyclerView != null && mFocusChangeListener != null) {
             mRecyclerView
                     .getViewTreeObserver()
                     .removeOnGlobalFocusChangeListener(mFocusChangeListener);
@@ -76,7 +77,15 @@ public class SetupSystemLocalePickerActivity extends Activity {
 
     private void setupContent() {
         GlifRecyclerLayout layout = findViewById(R.id.setup_wizard_language_picker_layout);
-        layout.getMixin(HeaderMixin.class).getTextView().setVisibility(View.GONE);
+        if (layout == null) {
+            Log.w(TAG, "Missing setup_wizard_language_picker_layout; finishing");
+            finish();
+            return;
+        }
+        HeaderMixin headerMixin = layout.getMixin(HeaderMixin.class);
+        if (headerMixin != null && headerMixin.getTextView() != null) {
+            headerMixin.getTextView().setVisibility(View.GONE);
+        }
         ImageView imageView = findViewById(com.google.android.setupdesign.R.id.sud_layout_icon);
         if (getResources()
                         .getBoolean(
@@ -145,9 +154,10 @@ public class SetupSystemLocalePickerActivity extends Activity {
         SetupLocalePickerListController controller =
                 new SetupLocalePickerListController(getApplicationContext(), this, null, false);
         controller.setLocaleSelectedListener(localeSelectedListener);
-        String psku = getIntent().getExtras().getString("extra_psku");
+        Intent launchIntent = getIntent();
+        String psku = launchIntent != null ? launchIntent.getStringExtra("extra_psku") : null;
         if (psku == null) {
-            Log.d("SetupSystemLocalePickerActivity", "No suggested PSKU");
+            Log.d(TAG, "No suggested PSKU");
             psku = "";
         }
         controller.setPsku(psku);
@@ -158,17 +168,22 @@ public class SetupSystemLocalePickerActivity extends Activity {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == 0 && resultCode == Activity.RESULT_OK) {
             if (data != null) {
-                int isSuggestedLocale =
-                        Settings.Global.getInt(
-                                getApplicationContext().getContentResolver(),
-                                "is_suggested_locale",
-                                0);
-                LocaleStore.LocaleInfo localeInfo =
-                        (LocaleStore.LocaleInfo) data.getSerializableExtra("localeInfo");
-                Intent intent = new Intent();
-                intent.putExtra("EXTRA_SELECTED_LOCALE", localeInfo.getLocale().toLanguageTag());
-                intent.putExtra("EXTRA_IS_SUGGESTED_LOCALE", isSuggestedLocale);
-                setResult(Activity.RESULT_OK, intent);
+                Object extra = data.getSerializableExtra("localeInfo");
+                if (extra instanceof LocaleStore.LocaleInfo localeInfo
+                        && localeInfo.getLocale() != null) {
+                    int isSuggestedLocale =
+                            Settings.Global.getInt(
+                                    getApplicationContext().getContentResolver(),
+                                    "is_suggested_locale",
+                                    0);
+                    Intent intent = new Intent();
+                    intent.putExtra(
+                            "EXTRA_SELECTED_LOCALE", localeInfo.getLocale().toLanguageTag());
+                    intent.putExtra("EXTRA_IS_SUGGESTED_LOCALE", isSuggestedLocale);
+                    setResult(Activity.RESULT_OK, intent);
+                } else {
+                    Log.w(TAG, "Missing or invalid localeInfo in activity result");
+                }
             }
             finish();
         }

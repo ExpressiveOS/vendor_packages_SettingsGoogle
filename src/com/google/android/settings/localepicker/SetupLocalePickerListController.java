@@ -38,6 +38,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -108,13 +109,18 @@ public class SetupLocalePickerListController implements RecyclerItemAdapter.OnIt
             recyclerView.setAccessibilityDelegateCompat(
                     new LocalePickerAccessibilityDelegate(recyclerView));
         }
-        if (mSearchBarItem != null && (mIsNumberingSystemMode || !isRegionSearchSupported())) {
-            ((SearchBarItem) mSearchBarItem.getItemAt(0)).setVisible(false);
+        if (mSearchBarItem != null
+                && mSearchBarItem.getCount() > 0
+                && mSearchBarItem.getItemAt(0) instanceof SearchBarItem searchBarItem
+                && (mIsNumberingSystemMode || !isRegionSearchSupported())) {
+            searchBarItem.setVisible(false);
         }
         if (mDividerItem != null
+                && mDividerItem.getCount() > 0
+                && mDividerItem.getItemAt(0) instanceof DividerItem dividerItem
                 && (ThemeHelper.shouldApplyGlifExpressiveStyle(mActivity)
                         || AccessibilityStateUtils.isTtsEnabled(mContext.getContentResolver()))) {
-            ((DividerItem) mDividerItem.getItemAt(0)).setVisible(false);
+            dividerItem.setVisible(false);
         }
         updateScreen();
         mAdapter.setOnItemSelectedListener(this);
@@ -253,7 +259,13 @@ public class SetupLocalePickerListController implements RecyclerItemAdapter.OnIt
     @Override
     public void onItemSelected(IItem item) {
         if (item instanceof SearchBarItem) {
-            Bundle extras = mActivity.getIntent().getExtras();
+            if (mParentLocale == null) {
+                Log.w(TAG, "Cannot launch region search without parent locale");
+                return;
+            }
+            Intent activityIntent = mActivity.getIntent();
+            Bundle existingExtras = activityIntent != null ? activityIntent.getExtras() : null;
+            Bundle extras = existingExtras != null ? new Bundle(existingExtras) : new Bundle();
             extras.putSerializable("extra_target_locale", mParentLocale);
             extras.putBoolean("extra_is_numbering_system", mParentLocale.hasNumberingSystems());
             Intent intent =
@@ -262,7 +274,9 @@ public class SetupLocalePickerListController implements RecyclerItemAdapter.OnIt
             mActivity.startActivityForResult(intent, 0);
             return;
         }
-        LocaleItem localeItem = (LocaleItem) item;
+        if (!(item instanceof LocaleItem localeItem)) {
+            return;
+        }
         if (mParentLocale == null) {
             FeatureFactory.getFeatureFactory()
                     .getMetricsFeatureProvider()
@@ -297,14 +311,26 @@ public class SetupLocalePickerListController implements RecyclerItemAdapter.OnIt
             }
         }
         LocaleStore.LocaleInfo localeInfo = localeItem.getLocaleInfo();
+        if (localeInfo == null || localeInfo.getLocale() == null) {
+            return;
+        }
         if (isFinalSelectedLocale(localeInfo)) {
             if (localeInfo.getLocale().getCountry().isEmpty()) {
-                localeInfo =
-                        LocaleStore.getLevelLocales(mContext, new HashSet<>(), localeInfo, true)
-                                .iterator()
-                                .next();
+                Set<LocaleStore.LocaleInfo> regionLocales =
+                        LocaleStore.getLevelLocales(mContext, new HashSet<>(), localeInfo, true);
+                if (regionLocales != null) {
+                    Iterator<LocaleStore.LocaleInfo> iterator = regionLocales.iterator();
+                    if (iterator.hasNext()) {
+                        LocaleStore.LocaleInfo nextLocale = iterator.next();
+                        if (nextLocale != null && nextLocale.getLocale() != null) {
+                            localeInfo = nextLocale;
+                        }
+                    }
+                }
             }
-            mListener.onLocaleSelected(localeInfo);
+            if (mListener != null) {
+                mListener.onLocaleSelected(localeInfo);
+            }
             LocalePicker.updateLocales(new LocaleList(localeInfo.getLocale()));
             Settings.Global.putInt(mContext.getContentResolver(), "is_locale_set", 1);
             return;
@@ -312,7 +338,9 @@ public class SetupLocalePickerListController implements RecyclerItemAdapter.OnIt
         if (localeInfo.getParent() == null) {
             LocalePicker.updateLocales(new LocaleList(localeInfo.getLocale()));
         }
-        Bundle extras = mActivity.getIntent().getExtras();
+        Intent activityIntent = mActivity.getIntent();
+        Bundle existingExtras = activityIntent != null ? activityIntent.getExtras() : null;
+        Bundle extras = existingExtras != null ? new Bundle(existingExtras) : new Bundle();
         extras.putSerializable("extra_target_locale", localeInfo);
         extras.putBoolean("extra_is_numbering_system", localeInfo.hasNumberingSystems());
         Intent intent = new Intent("com.google.android.settings.localepicker.REGIONAND_PICKER");
@@ -491,6 +519,9 @@ public class SetupLocalePickerListController implements RecyclerItemAdapter.OnIt
     }
 
     private boolean isRegionSearchSupported() {
+        if (mParentLocale == null || mParentLocale.getLocale() == null) {
+            return false;
+        }
         if (!mContext.getResources()
                 .getBoolean(R.bool.config_show_setuplocalepicker_region_searchbox)) {
             return false;

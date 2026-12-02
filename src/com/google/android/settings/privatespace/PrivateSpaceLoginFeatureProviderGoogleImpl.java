@@ -33,43 +33,54 @@ import com.android.settings.R;
 import com.android.settings.privatespace.PrivateSpaceLoginFeatureProvider;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 
 /** Java class for Private space to initiate account login during setup */
-public class PrivateSpaceLoginFeatureProviderGoogleImpl implements PrivateSpaceLoginFeatureProvider {
+public class PrivateSpaceLoginFeatureProviderGoogleImpl
+        implements PrivateSpaceLoginFeatureProvider {
 
     private static final String TAG = "PrivateSpaceGoogleImpl";
 
-    private ActivityResultLauncher<Intent> mAddAccountToPrivateProfile;
-
-    private final AccountManagerCallback<Bundle> mCallbackLocal =
-            new AccountManagerCallback<>() {
-                @Override
-                public void run(AccountManagerFuture<Bundle> accountManagerFuture) {
+    @Override
+    public boolean initiateAccountLogin(
+            @NonNull Context context, @NonNull ActivityResultLauncher<Intent> resultLauncher) {
+        final WeakReference<ActivityResultLauncher<Intent>> launcherRef =
+                new WeakReference<>(resultLauncher);
+        final AccountManagerCallback<Bundle> callback =
+                (AccountManagerFuture<Bundle> accountManagerFuture) -> {
+                    if (accountManagerFuture == null) {
+                        Log.e(TAG, "AccountManagerFuture was null");
+                        return;
+                    }
                     try {
+                        final Bundle result = accountManagerFuture.getResult();
+                        if (result == null) {
+                            Log.e(TAG, "Failed to retrieve add account result bundle");
+                            return;
+                        }
                         final Intent intent =
-                                accountManagerFuture
-                                        .getResult()
-                                        .getParcelable(AccountManager.KEY_INTENT);
+                                result.getParcelable(AccountManager.KEY_INTENT, Intent.class);
                         if (intent == null) {
                             Log.e(TAG, "Failed to retrieve add account intent from authenticator");
-                        } else {
-                            mAddAccountToPrivateProfile.launch(intent);
+                            return;
                         }
-                    } catch (AuthenticatorException | OperationCanceledException | IOException e) {
-                        Log.e(TAG, "Failed to get add account intent Activity:  ", e);
+                        final ActivityResultLauncher<Intent> launcher = launcherRef.get();
+                        if (launcher != null) {
+                            launcher.launch(intent);
+                        } else {
+                            Log.w(TAG, "ActivityResultLauncher cleared before login callback");
+                        }
+                    } catch (AuthenticatorException
+                            | OperationCanceledException
+                            | IOException
+                            | IllegalStateException e) {
+                        Log.e(TAG, "Failed to get add account intent Activity: ", e);
                     }
-                }
-            };
-
-    @Override
-    public boolean initiateAccountLogin(@NonNull Context context,
-            @NonNull ActivityResultLauncher<Intent> resultLauncher) {
-        mAddAccountToPrivateProfile = resultLauncher;
+                };
         final Bundle addAccountOptions = new Bundle();
         addAccountOptions.putBoolean("allow_skip", true);
         AccountManager.get(context)
-                .addAccount(
-                        "com.google", null, null, addAccountOptions, null, mCallbackLocal, null);
+                .addAccount("com.google", null, null, addAccountOptions, null, callback, null);
         return context.getResources().getBoolean(R.bool.config_privatespace_account_login_enabled);
     }
 }

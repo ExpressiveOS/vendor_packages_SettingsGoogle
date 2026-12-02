@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.database.ContentObserver;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Log;
 import android.util.Pair;
@@ -18,7 +17,12 @@ import com.android.settings.core.BasePreferenceController;
 import com.android.settingslib.core.lifecycle.LifecycleObserver;
 import com.android.settingslib.core.lifecycle.events.OnPause;
 import com.android.settingslib.core.lifecycle.events.OnResume;
+import com.android.settingslib.utils.ThreadUtils;
 import com.android.settingslib.widget.SelectorWithWidgetPreference;
+
+import java.util.ArrayDeque;
+import java.util.Queue;
+import java.util.concurrent.Executor;
 
 public class BatterySaverModePreferenceController extends BasePreferenceController
         implements SelectorWithWidgetPreference.OnClickListener,
@@ -29,14 +33,20 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
     private static final String KEY_BASIC_SAVER = "basic_battery_saver";
     private static final String KEY_EXTREME_SAVER = "extreme_battery_saver";
 
+    private static final Executor sModeUpdateExecutor =
+            new SerialExecutor(ThreadUtils.getBackgroundExecutor());
+
     SelectorWithWidgetPreference mBasicPreference;
     SelectorWithWidgetPreference mExtremePreference;
     private final ContentObserver mContentObserver;
     boolean mCurrentBatterySaverMode;
-    private HandlerThread mHandlerThread;
     boolean mIsFlipendoAggressiveMode;
     boolean mIsFlipendoEnabled;
     private final Boolean mIsFlipendoInstalled;
+
+    static void executeModeUpdate(Runnable task) {
+        sModeUpdateExecutor.execute(task);
+    }
 
     public BatterySaverModePreferenceController(Context context, String preferenceKey) {
         super(context, preferenceKey);
@@ -63,9 +73,12 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
     public void displayPreference(PreferenceScreen screen) {
         super.displayPreference(screen);
         PreferenceCategory preferenceCategory = screen.findPreference(getPreferenceKey());
+        if (preferenceCategory == null) {
+            return;
+        }
         if (!mIsFlipendoInstalled) {
             preferenceCategory.setVisible(false);
-        } else if (preferenceCategory != null) {
+        } else {
             refreshFlipendoStates();
             initRadioButton(preferenceCategory);
         }
@@ -73,13 +86,16 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
 
     @Override
     public void onRadioButtonClicked(SelectorWithWidgetPreference preference) {
+        if (preference == null) {
+            return;
+        }
         String key = preference.getKey();
         if (KEY_EXTREME_SAVER.equals(key)) {
             updateSaverModeSelection(false);
         } else if (KEY_BASIC_SAVER.equals(key)) {
             updateSaverModeSelection(true);
         }
-        if (mIsFlipendoEnabled) {
+        if (mIsFlipendoEnabled && mExtremePreference != null) {
             mCurrentBatterySaverMode = mExtremePreference.isChecked();
         }
     }
@@ -108,21 +124,22 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
     public void onPause() {
         if (mIsFlipendoInstalled) {
             mContext.getContentResolver().unregisterContentObserver(mContentObserver);
-            if (mCurrentBatterySaverMode == mBasicPreference.isChecked()) {
+            if (mBasicPreference == null) {
+                return;
+            }
+            final boolean isBasicChecked = mBasicPreference.isChecked();
+            if (mCurrentBatterySaverMode == isBasicChecked) {
                 return;
             }
             if (!mIsFlipendoAggressiveMode
                     && mIsFlipendoEnabled
+                    && mExtremePreference != null
                     && mExtremePreference.isChecked()) {
                 return;
             }
-            mHandlerThread = new HandlerThread(TAG);
-            mHandlerThread.start();
-            new Handler(mHandlerThread.getLooper())
-                    .post(
-                            () ->
-                                    updateBatterySaverMode(
-                                            mContext, !mBasicPreference.isChecked() ? 1 : 0));
+            final Context appContext = mContext.getApplicationContext();
+            final int mode = !isBasicChecked ? 1 : 0;
+            executeModeUpdate(() -> updateBatterySaverMode(appContext, mode));
         }
     }
 
@@ -155,7 +172,7 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
         mIsFlipendoEnabled = flipendoState.second;
     }
 
-    private void updateBatterySaverMode(Context context, int mode) {
+    private static void updateBatterySaverMode(Context context, int mode) {
         Bundle bundle = new Bundle();
         bundle.putInt("update_flipendo_mode", mode);
         try {
@@ -168,10 +185,6 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
         } catch (Exception e) {
             Log.e(TAG, "updateBatterySaverMode() failed", e);
         }
-        if (mHandlerThread != null) {
-            mHandlerThread.quitSafely();
-            mHandlerThread = null;
-        }
     }
 
     private void launchFlipendo(View view) {
@@ -181,6 +194,38 @@ public class BatterySaverModePreferenceController extends BasePreferenceControll
                             .setPackage("com.google.android.flipendo"));
         } catch (Exception e) {
             Log.e(TAG, "launchFlipendo() failed", e);
+        }
+    }
+
+    private static final class SerialExecutor implements Executor {
+        private final Queue<Runnable> mTasks = new ArrayDeque<>();
+        private final Executor mDelegate;
+        private Runnable mActive;
+
+        SerialExecutor(Executor delegate) {
+            mDelegate = delegate;
+        }
+
+        @Override
+        public synchronized void execute(Runnable command) {
+            mTasks.offer(
+                    () -> {
+                        try {
+                            command.run();
+                        } finally {
+                            scheduleNext();
+                        }
+                    });
+            if (mActive == null) {
+                scheduleNext();
+            }
+        }
+
+        private synchronized void scheduleNext() {
+            mActive = mTasks.poll();
+            if (mActive != null) {
+                mDelegate.execute(mActive);
+            }
         }
     }
 }

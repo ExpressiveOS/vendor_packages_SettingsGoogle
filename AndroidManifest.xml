@@ -44,6 +44,7 @@
 
         <receiver
             android:name="com.google.android.settings.localepicker.LocalePickerSetupWizardEventsReceiver"
+            android:permission="android.permission.MANAGE_USERS"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.setupwizard.SETUP_WIZARD_FINISHED"/>
@@ -101,6 +102,7 @@
         <!-- Simple Mode -->
         <provider
             android:name="com.google.android.settings.simplemode.AccessibilityAppearanceProvider"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"
             android:exported="true"
             android:authorities="com.android.settings.matcha.accessibilityappearanceprovider"/>
 
@@ -120,6 +122,7 @@
 
         <receiver
             android:name="com.google.android.settings.simplemode.SimpleModeSetupWizardEventsReceiver"
+            android:permission="android.permission.MANAGE_USERS"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.setupwizard.SETUP_WIZARD_FINISHED"/>
